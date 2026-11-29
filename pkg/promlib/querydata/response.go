@@ -52,7 +52,7 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 		// Query requests are always constructed fresh inside the plugin (client.go)
 		// with no external Accept-Encoding, so Go's transparent decompression applies.
 		iter := jsoniter.Parse(jsoniter.ConfigDefault, res.Body, 1024)
-		r := converter.ReadPrometheusStyleResult(iter, converter.Options{})
+		r := converter.ReadPrometheusStyleResult(iter, converter.Options{HideWarnings: s.hideWarnings})
 		r.Status = backend.Status(res.StatusCode)
 
 		// Add frame to attach metadata

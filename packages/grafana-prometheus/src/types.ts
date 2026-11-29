@@ -54,6 +54,7 @@ export interface PromOptions extends DataSourceJsonData {
   maxSamplesProcessedWarningThreshold?: number;
   maxSamplesProcessedErrorThreshold?: number;
   queryStatsEnabled?: boolean;
+  hideWarnings?: boolean;
 }
 
 export type ExemplarTraceIdDestination = {

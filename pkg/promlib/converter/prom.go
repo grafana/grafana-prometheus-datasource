@@ -21,6 +21,9 @@ func logf(format string, a ...any) {
 }
 
 type Options struct {
+	// HideWarnings drops the warnings and infos that Prometheus returns next to the
+	// result, so they never reach the frame metadata.
+	HideWarnings bool
 }
 
 func rspErr(e error) backend.DataResponse {
@@ -100,7 +103,7 @@ l1Fields:
 		warnings = append(warnings, infos...)
 	}
 
-	if len(warnings) > 0 {
+	if len(warnings) > 0 && !opt.HideWarnings {
 		if len(rsp.Frames) == 0 {
 			rsp.Frames = append(rsp.Frames, data.NewFrame("Warnings"))
 		}

@@ -23,6 +23,7 @@ type PromOptions struct {
 	MaxSamplesProcessedWarningThreshold LenientFloat64 `json:"maxSamplesProcessedWarningThreshold"`
 	MaxSamplesProcessedErrorThreshold   LenientFloat64 `json:"maxSamplesProcessedErrorThreshold"`
 	QueryStatsEnabled                   LenientBool    `json:"queryStatsEnabled"`
+	HideWarnings                        LenientBool    `json:"hideWarnings"`
 
 	// Frontend only types
 	PrometheusType                LenientString                      `json:"prometheusType"`
