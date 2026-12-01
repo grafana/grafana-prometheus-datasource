@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	sdkdatasource "github.com/grafana/grafana-plugin-sdk-go/backend/datasource"
 	sdkhttpclient "github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
@@ -18,23 +19,27 @@ import (
 // replySizeGuardEnv turns the reply size guard off when set to false or 0. Grafana passes [plugin.<id>] reply_size_guard as this variable.
 const replySizeGuardEnv = "GF_PLUGIN_REPLY_SIZE_GUARD"
 
-func NewDatasource(ctx context.Context, dsInstanceSettings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
+// NewInstanceFactory returns the function that datasource.Manage calls to create the instance of each data source.
+func NewInstanceFactory() sdkdatasource.InstanceFactoryFunc {
 	plog := backend.NewLoggerWith("logger", "tsdb.prometheus")
-	plog.Debug("Initializing")
-	d := &Datasource{
-		Service: promlib.NewService(sdkhttpclient.NewProvider(), plog, nil),
-		log:     plog,
-	}
+	newService := promlib.NewServiceFactory(sdkhttpclient.NewProvider(), plog, nil)
+	var maxReplySize int64
 	if v := os.Getenv(replySizeGuardEnv); v != "false" && v != "0" {
-		d.maxReplySize = querydata.MaxReplySize
+		maxReplySize = querydata.MaxReplySize
 	}
-	return d, nil
+	return func(ctx context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
+		return &Datasource{Service: newService(ctx, settings), log: plog, maxReplySize: maxReplySize}, nil
+	}
 }
 
 type Datasource struct {
 	Service      *promlib.Service
 	log          log.Logger
 	maxReplySize int64
+}
+
+func (d *Datasource) Dispose() {
+	d.Service.Dispose()
 }
 
 func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
