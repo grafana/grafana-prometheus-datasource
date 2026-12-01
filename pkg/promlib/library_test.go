@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/datasource"
 	sdkhttpclient "github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/stretchr/testify/require"
@@ -222,4 +224,53 @@ func mockSuggestResource() *backend.CallResourceRequest {
 				"limit": 10
 			}`),
 	}
+}
+
+func TestService_QueryData_hideWarnings(t *testing.T) {
+	const resBody = `{"status":"success","warnings":["a warning"],"data":{"resultType":"vector","result":[{"metric":{"__name__":"up"},"value":[1.1,"2"]}]}}`
+
+	run := func(t *testing.T, jsonData string) *backend.QueryDataResponse {
+		t.Helper()
+		rt := heuristicsSuccessRoundTripper{
+			res:    io.NopCloser(strings.NewReader(resBody)),
+			status: http.StatusOK,
+		}
+		logger := backend.NewLoggerWith("logger", "test")
+		s := &Service{
+			im:     datasource.NewInstanceManager(newInstanceSettings(newHeuristicsSDKProvider(rt), logger, mockExtendClientOpts)),
+			logger: logger,
+		}
+
+		pluginCtx := getPluginContext()
+		pluginCtx.DataSourceInstanceSettings.JSONData = []byte(jsonData)
+
+		now := time.Now()
+		res, err := s.QueryData(context.Background(), &backend.QueryDataRequest{
+			PluginContext: pluginCtx,
+			Queries: []backend.DataQuery{{
+				RefID:     "A",
+				QueryType: "instant",
+				TimeRange: backend.TimeRange{From: now.Add(-time.Hour), To: now},
+				Interval:  15 * time.Second,
+				JSON:      []byte(`{"expr":"up","instant":true,"refId":"A"}`),
+			}},
+		})
+		require.NoError(t, err)
+		require.Contains(t, res.Responses, "A")
+		require.NoError(t, res.Responses["A"].Error)
+		require.Len(t, res.Responses["A"].Frames, 1)
+		return res
+	}
+
+	t.Run("warnings reach the frames when the option is off", func(t *testing.T) {
+		res := run(t, `{"httpMethod":"POST"}`)
+		notices := res.Responses["A"].Frames[0].Meta.Notices
+		require.Len(t, notices, 1)
+		require.Equal(t, "a warning", notices[0].Text)
+	})
+
+	t.Run("warnings are dropped when hideWarnings is set", func(t *testing.T) {
+		res := run(t, `{"httpMethod":"POST","hideWarnings":true}`)
+		require.Empty(t, res.Responses["A"].Frames[0].Meta.Notices)
+	})
 }

@@ -39,11 +39,7 @@ test.describe('Config editor', () => {
   test('should toggle the Hide warnings switch', async ({ createDataSourceConfigPage, page }) => {
     await createDataSourceConfigPage({ type: PLUGIN_TYPE });
 
-    // Grafana renders the Switch as a visually hidden checkbox input (role "switch" in newer versions).
-    const hideWarnings = page
-      .getByRole('switch', { name: 'Hide warnings' })
-      .or(page.getByRole('checkbox', { name: 'Hide warnings' }))
-      .first();
+    const hideWarnings = page.getByRole('switch', { name: 'Hide warnings' });
 
     await expect(hideWarnings).toBeAttached();
     await expect(hideWarnings).not.toBeChecked();

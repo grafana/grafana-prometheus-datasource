@@ -16,6 +16,8 @@ type PromOptions struct {
 	HTTPMethod   string `json:"httpMethod"`
 	TimeInterval string `json:"timeInterval"`
 	QueryTimeout string `json:"queryTimeout"`
+	// HideWarnings is read by newInstanceSettings and passed to querydata.
+	HideWarnings LenientBool `json:"hideWarnings"`
 	// Following fields are parsed for schema completeness but not yet consumed directly
 	// by the backend. They are currently read via opts.CustomOptions["grafanaData"]
 	// managed by the Grafana plugin SDK. TODO: migrate in a follow-up PR.
@@ -23,7 +25,6 @@ type PromOptions struct {
 	MaxSamplesProcessedWarningThreshold LenientFloat64 `json:"maxSamplesProcessedWarningThreshold"`
 	MaxSamplesProcessedErrorThreshold   LenientFloat64 `json:"maxSamplesProcessedErrorThreshold"`
 	QueryStatsEnabled                   LenientBool    `json:"queryStatsEnabled"`
-	HideWarnings                        LenientBool    `json:"hideWarnings"`
 
 	// Frontend only types
 	PrometheusType                LenientString                      `json:"prometheusType"`
