@@ -101,6 +101,59 @@ func TestReplySizeLowerBoundNeverExceedsTheEncodedReply(t *testing.T) {
 	}
 }
 
+func nullableSeriesFrame(r *rand.Rand, labels, rows int) *data.Frame {
+	f := randomSeriesFrame(r, labels, rows, "")
+	times, values := make([]*time.Time, rows), make([]*float64, rows)
+	for i := range rows {
+		times[i], values[i] = new(time.Time), new(float64)
+	}
+	nf := data.NewFrame("", data.NewField("Time", nil, times), data.NewField(f.Fields[1].Name, f.Fields[1].Labels, values))
+	nf.Fields[0].Config, nf.Fields[1].Config, nf.Meta = f.Fields[0].Config, f.Fields[1].Config, f.Meta
+	return nf
+}
+
+func TestReplySizeLowerBoundNeverExceedsTheEncodedReplyForShapesThisPackageDoesNotBuild(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	t.Run("nullable fields without nulls", func(t *testing.T) {
+		frames := data.Frames{randomSeriesFrame(r, 5, 1, ""), randomSeriesFrame(r, 5, 1, "")}
+		for range 1000 {
+			frames = append(frames, nullableSeriesFrame(r, 5, 500))
+		}
+		responses := backend.Responses{"A": {Frames: frames}}
+		require.LessOrEqual(t, replySizeLowerBound(responses, 0), encodedReplySize(t, responses))
+	})
+	t.Run("value field without labels and frame without meta", func(t *testing.T) {
+		frames := data.Frames{randomSeriesFrame(r, 10, 1, ""), randomSeriesFrame(r, 10, 1, "")}
+		for range 10000 {
+			frames = append(frames, data.NewFrame("", data.NewField("Time", nil, make([]time.Time, 1)), data.NewField("v", nil, make([]float64, 1))))
+		}
+		responses := backend.Responses{"A": {Frames: frames}}
+		require.LessOrEqual(t, replySizeLowerBound(responses, 0), encodedReplySize(t, responses))
+	})
+}
+
+// The fixed Arrow overhead of a plain frame differs only by padding and by the schema entry of an absent value field
+// config. replySizeMarginPerFrame covers both, so an SDK upgrade that changes either fails here.
+func TestReplySizeMarginCoversPaddingAndAnAbsentValueFieldConfig(t *testing.T) {
+	r := rand.New(rand.NewSource(4))
+	lo, hi := map[bool]int{}, map[bool]int{}
+	for range 20000 {
+		f := randomSeriesFrame(r, r.Intn(25), 1+r.Intn(300), []string{"", "__auto", "custom"}[r.Intn(3)])
+		b, err := f.MarshalArrow()
+		require.NoError(t, err)
+		strs, body := plainFrameVariableBytes(f, exactJSONLens)
+		fixed, withConfig := len(b)-2*strs-body, f.Fields[1].Config != nil
+		if v, ok := lo[withConfig]; !ok || fixed < v {
+			lo[withConfig] = fixed
+		}
+		hi[withConfig] = max(hi[withConfig], fixed)
+	}
+	require.Equal(t, 32, lo[true]-lo[false], "schema entry of the value field config")
+	require.Equal(t, 8, hi[false]-lo[false], "padding without a value field config")
+	require.Equal(t, 8, hi[true]-lo[true], "padding with a value field config")
+	require.GreaterOrEqual(t, replySizeMarginPerFrame, 32+8)
+}
+
 // ruleShapeBody writes a Prometheus instant vector like the recording rules whose replies fail in production: 16 labels
 // and about 800 JSON bytes per series.
 func ruleShapeBody(series int) []byte {

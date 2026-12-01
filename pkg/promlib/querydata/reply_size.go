@@ -15,7 +15,8 @@ import (
 // MaxReplySize is the largest message grpc-go sends from a plugin process to Grafana by default.
 const MaxReplySize = math.MaxInt32
 
-// replySizeMarginPerFrame covers the 8-byte padding of Arrow IPC messages, which differs between frames by up to 40 bytes.
+// replySizeMarginPerFrame covers up to 8 bytes of Arrow IPC padding and the 32-byte schema entry of a value field config,
+// which some frames of one reply leave out.
 const replySizeMarginPerFrame = 48
 
 // ErrReplyTooLarge is the error for a reply that is too large to send to Grafana. Its text is a stable token.
@@ -135,20 +136,13 @@ func framed(n int) int64 {
 	return int64(n + 1 + l)
 }
 
-// isPlainSeriesFrame reports whether f has the shape of a time series frame from this package: time and float64
-// values, labels on the value field only, and only the field config and frame meta members this package sets.
+// isPlainSeriesFrame reports whether f has the shape of a time series frame from this package: non-nullable time and
+// float64 values, value field labels, a time field config and frame meta, with only the members this package sets.
 func isPlainSeriesFrame(f *data.Frame) bool {
-	if len(f.Fields) != 2 || f.Fields[0].Labels != nil {
+	if len(f.Fields) != 2 || f.Fields[0].Labels != nil || f.Fields[1].Labels == nil || f.Fields[0].Config == nil || f.Meta == nil {
 		return false
 	}
-	switch f.Fields[0].Type() {
-	case data.FieldTypeTime, data.FieldTypeNullableTime:
-	default:
-		return false
-	}
-	switch f.Fields[1].Type() {
-	case data.FieldTypeFloat64, data.FieldTypeNullableFloat64:
-	default:
+	if f.Fields[0].Type() != data.FieldTypeTime || f.Fields[1].Type() != data.FieldTypeFloat64 {
 		return false
 	}
 	return plainConfig(f.Fields[0].Config) && plainConfig(f.Fields[1].Config) && plainMeta(f.Meta)
@@ -219,11 +213,7 @@ func plainFrameVariableBytes(f *data.Frame, lens jsonLens) (strs, body int) {
 		if fl.Config != nil {
 			strs += fbString(len("config")) + fbString(lens.config(fl.Config))
 		}
-		rows := fl.Len()
-		body += 8 * rows
-		if fl.Nullable() {
-			body += (rows + 7) / 8 / 8 * 8
-		}
+		body += 8 * fl.Len()
 	}
 	return strs, body
 }
