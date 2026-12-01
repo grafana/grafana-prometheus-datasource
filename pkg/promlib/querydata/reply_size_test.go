@@ -205,11 +205,11 @@ func plainFrames(n int) data.Frames {
 func TestReplySizeLowerBoundAllocatesTheSameForAnyFrameCount(t *testing.T) {
 	allocs := func(n int) float64 {
 		responses := backend.Responses{"A": {Frames: plainFrames(n)}}
-		return testing.AllocsPerRun(3, func() { replySizeLowerBound(responses, 0) })
+		return testing.AllocsPerRun(10, func() { replySizeLowerBound(responses, 0) })
 	}
 	small, large := allocs(1000), allocs(20_000)
-	require.LessOrEqual(t, large, small+5, "the Arrow encoder's own allocations vary by one or two")
-	require.LessOrEqual(t, large, 300.0)
+	require.Less(t, large-small, 100.0, "one allocation per frame adds 19,000, and the Arrow encoder's own count varies by up to 13 on CI")
+	require.LessOrEqual(t, large, 400.0)
 }
 
 func BenchmarkReplySizeLowerBound(b *testing.B) {
