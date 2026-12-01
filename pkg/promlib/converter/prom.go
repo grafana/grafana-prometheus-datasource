@@ -315,7 +315,7 @@ func readResult(resultType string, rsp backend.DataResponse, iter *sdkjsoniter.I
 	switch resultType {
 	case "matrix", "vector":
 		if resultType == "vector" && opt.LongVector {
-			rsp = readVectorLong(iter)
+			rsp = readVectorLong(iter, opt.MaxSeries)
 		} else {
 			rsp = readMatrixOrVectorMulti(iter, resultType, opt)
 		}
@@ -753,17 +753,22 @@ func readMatrixOrVectorMulti(iter *sdkjsoniter.Iterator, resultType string, opt 
 
 // readVectorLong reads a vector result into one numeric-long frame with the columns and rows that
 // transformDFToTable in @grafana/prometheus builds from one frame per series.
-func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
+func readVectorLong(iter *sdkjsoniter.Iterator, maxSeries int) backend.DataResponse {
 	rsp := backend.DataResponse{}
 	var times []time.Time
 	var values []float64
 	var rows []data.Labels
 	keyCounts := map[string]int{}
 	var labelKeys []string
+	seriesCount := 0
 
 	for more, err := iter.ReadArray(); more; more, err = iter.ReadArray() {
 		if err != nil {
 			return rspErr(err)
+		}
+		seriesCount++
+		if maxSeries > 0 && seriesCount > maxSeries {
+			return maxSeriesExceeded(maxSeries)
 		}
 
 		var labels data.Labels

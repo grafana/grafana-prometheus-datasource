@@ -207,7 +207,7 @@ func vectorResult(t *testing.T, input string) *sdkjsoniter.Iterator {
 func requireSameAsReference(t *testing.T, input string) {
 	t.Helper()
 	want := readVectorLongReference(vectorResult(t, input))
-	got := readVectorLong(vectorResult(t, input))
+	got := readVectorLong(vectorResult(t, input), 0)
 	require.Equal(t, want.Error, got.Error)
 	require.Len(t, got.Frames, len(want.Frames))
 	for i := range want.Frames {
