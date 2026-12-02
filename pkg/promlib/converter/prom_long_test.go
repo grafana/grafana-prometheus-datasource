@@ -250,6 +250,49 @@ func TestReadVectorLongRaggedLabelsBytes(t *testing.T) {
 	}
 }
 
+// makeDistinctLabelVectorWorkload gives each series a label name that no other series has.
+func makeDistinctLabelVectorWorkload(series int) []byte {
+	var sb strings.Builder
+	sb.WriteString(`{"status":"success","data":{"resultType":"vector","result":[`)
+	for i := range series {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, `{"metric":{"__name__":"m","label_%06d":"x"},"value":[1700000000,"%d"]}`, i, i)
+	}
+	sb.WriteString(`]}}`)
+	return []byte(sb.String())
+}
+
+func TestReadVectorLongKeepsSeriesFramesForDistinctLabelNames(t *testing.T) {
+	input := makeDistinctLabelVectorWorkload(200)
+	multi := ReadPrometheusStyleResult(jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, input), Options{})
+	long := ReadPrometheusStyleResult(jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, input), Options{LongVector: true})
+	require.NoError(t, multi.Error)
+	require.NoError(t, long.Error)
+	require.Len(t, long.Frames, len(multi.Frames))
+	for i := range multi.Frames {
+		want, err := data.FrameToJSON(multi.Frames[i], data.IncludeAll)
+		require.NoError(t, err)
+		got, err := data.FrameToJSON(long.Frames[i], data.IncludeAll)
+		require.NoError(t, err)
+		require.JSONEq(t, string(want), string(got), "frame %d", i)
+	}
+}
+
+func TestReadVectorLongDistinctLabelNamesBytes(t *testing.T) {
+	const ceiling = 16 << 20
+	input := makeDistinctLabelVectorWorkload(4000)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	rsp := ReadPrometheusStyleResult(jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, input), Options{LongVector: true})
+	runtime.ReadMemStats(&after)
+	require.NoError(t, rsp.Error)
+	if got := after.TotalAlloc - before.TotalAlloc; got > ceiling {
+		t.Errorf("reading 4,000 series with distinct label names allocated %d bytes, want at most %d", got, ceiling)
+	}
+}
+
 func TestReadVectorLongAllocs(t *testing.T) {
 	const ceiling = 55000
 	input := makeVectorWorkload(1000, 10)
