@@ -44,6 +44,7 @@ the provisioned `prometheus-direct` and `prometheus-gzip` datasource UIDs:
 | `npm run server:high-cardinality` | `fakedata_highcard_http_requests_total` with many label combinations  |
 | `npm run server:utf8`             | UTF-8 metric and label names, including `a.utf8.metric 🤘`            |
 | `npm run server:search-api`       | Prometheus 3.13.3 with the experimental Search API enabled            |
+| `npm run server:mimir-protobuf`   | Mimir, flagd and Grafana with the OFREP provider                      |
 | `npm run server:full`             | All generators, node exporter, fake-data-gen, rules, and Alertmanager |
 
 The scripts are shorthand for layering one override onto the base file. The base
@@ -68,6 +69,16 @@ the default datasource with `enableSearchApi` enabled. Use
 against the experimental metric and label search endpoints. See the
 [Search API lifecycle](./docs/prometheus-search-api-lifecycle.md) for runtime
 requirements and fallback behavior.
+
+The Mimir protobuf environment runs Mimir, which Prometheus fills over remote
+write, and the `mimir` datasource that queries it. It also runs flagd as the
+OFREP server for the `prometheus.mimir-protobuf-responses` flag, which starts on.
+To turn the flag off while Grafana runs, set `defaultVariant` to `off` in
+`devenv/flagd/flags.json`. The plugin reads the new value within the 10 second
+cache TTL of this environment. Each query to `mimir` adds one to
+`grafana_prometheus_plugin_backend_query_response_format_count` with the
+`format` that the plugin decoded, at `http://localhost:3000/api/plugins/prometheus/metrics`.
+See [Mimir protobuf query responses](./docs/mimir-protobuf-responses.md).
 
 Stop the active environment before selecting another one:
 
