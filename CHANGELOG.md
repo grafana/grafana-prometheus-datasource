@@ -1,5 +1,19 @@
 # grafana-prometheus-datasource
 
+## 13.3.1
+
+🐛 Bump fast-uri to 3.1.9 in the lockfile. ([#460](https://github.com/grafana/grafana-prometheus-datasource/pull/460))
+
+🐛 Ask the backend for one numeric-long frame for instant queries that show as a table (table format, or Explore). The table is the same as before, and a query with many series uses much less memory.
+
+🐛 Return an instant vector as one numeric-long frame when the query sets `longVector`, with null in a label column for a series that lacks the label. Alert queries ignore `longVector` and keep one frame per series.
+
+🐛 Return a query error instead of stopping the plugin process when a query panics, and count it in `grafana_prometheus_plugin_backend_query_panic_count`. Each query, and each of its instant, range and exemplar requests, runs on a goroutine that the SDK's panic recovery does not reach. ([#455](https://github.com/grafana/grafana-prometheus-datasource/pull/455))
+
+🐛 Count a query whose response holds an error as `status="error"` or `status="cancelled"` in `grafana_prometheus_plugin_backend_request_count`, not as `status="ok"`. Label an error that the Prometheus server returns `errorSource="database"`, or `errorSource="external"` for an authentication status, not `errorSource="plugin"`. Label a cancelled query `errorSource="none"`.
+
+🐛 Serve each data source from one instance cache, so a data source no longer adds a second cache, a cleanup goroutine and a second count to the `plugins_active_instances` gauge. Add `NewServiceFactory` for callers that cache instances themselves, and close an instance's idle connections when the SDK evicts or replaces it.
+
 ## 13.3.0
 
 🚀 Ship the query type schema in the plugin package so that Grafana can serve it ([#442](https://github.com/grafana/grafana-prometheus-datasource/pull/442))
