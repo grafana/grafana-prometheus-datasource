@@ -1,5 +1,9 @@
 # Changelog
 
+## 13.2.6
+
+🐛 Ask the backend for one numeric-long frame for instant queries that show as a table (table format, or Explore). The table is the same as before, and a query with many series uses much less memory.
+
 ## 13.2.5
 
 🐛 Fix query editor crash on queries with Range and Instant both enabled outside Explore and the panel editor (e.g. Notebooks) ([#450](https://github.com/grafana/grafana-prometheus-datasource/pull/450))
