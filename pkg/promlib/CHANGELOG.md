@@ -1,5 +1,9 @@
 # promlib
 
+## 0.0.30
+
+🐛 Return one frame per series for an instant `longVector` result whose series share few label names. The numeric-long frame holds a cell for every series and label name, so for these results it grew much larger than the reply.
+
 ## 0.0.29
 
 🐛 Return an instant vector as one numeric-long frame when the query sets `longVector`, with null in a label column for a series that lacks the label. Alert queries ignore `longVector` and keep one frame per series.
