@@ -735,8 +735,12 @@ func readMatrixOrVectorMulti(iter *sdkjsoniter.Iterator, resultType string, opt 
 	return rsp
 }
 
+// longVectorMaxCellsPerLabel keeps the label cells of a long frame linear in the labels its series carry.
+const longVectorMaxCellsPerLabel = 32
+
 // readVectorLong reads a vector result into one numeric-long frame with the columns and rows that
-// transformDFToTable in @grafana/prometheus builds from one frame per series.
+// transformDFToTable in @grafana/prometheus builds from one frame per series. A result whose series share
+// few label names keeps one frame per series.
 func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
 	rsp := backend.DataResponse{}
 	var times []time.Time
@@ -744,6 +748,7 @@ func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
 	var rows []data.Labels
 	keyCounts := map[string]int{}
 	var labelKeys []string
+	var pairs int
 
 	for more, err := iter.ReadArray(); more; more, err = iter.ReadArray() {
 		if err != nil {
@@ -797,6 +802,7 @@ func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
 		times = append(times, t)
 		values = append(values, v)
 		rows = append(rows, labels)
+		pairs += len(labels)
 		var newKeys []string
 		for key := range labels {
 			if keyCounts[key] == 0 {
@@ -813,6 +819,11 @@ func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
 		return rsp
 	}
 
+	if len(labelKeys)*len(rows) > longVectorMaxCellsPerLabel*pairs {
+		rsp.Frames = append(vectorSeriesFrames(times, values, rows), rsp.Frames...)
+		return rsp
+	}
+
 	fields := make([]*data.Field, 0, len(labelKeys)+2)
 	fields = append(fields, data.NewField(data.TimeSeriesTimeFieldName, nil, times))
 	fields = append(fields, labelFields(labelKeys, keyCounts, rows)...)
@@ -826,6 +837,22 @@ func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
 	}
 	rsp.Frames = append(data.Frames{frame}, rsp.Frames...)
 	return rsp
+}
+
+func vectorSeriesFrames(times []time.Time, values []float64, rows []data.Labels) data.Frames {
+	frames := make(data.Frames, len(times))
+	for i := range times {
+		frame := data.NewFrame("",
+			data.NewField(data.TimeSeriesTimeFieldName, nil, []time.Time{times[i]}),
+			data.NewField(data.TimeSeriesValueFieldName, rows[i], []float64{values[i]}))
+		frame.Meta = &data.FrameMeta{
+			Type:        data.FrameTypeNumericMulti,
+			Custom:      resultTypeToCustomMeta("vector"),
+			TypeVersion: data.FrameTypeVersion{0, 1},
+		}
+		frames[i] = frame
+	}
+	return frames
 }
 
 // labelFields returns one nullable string field per key, with nil for each series that lacks the label, so a
