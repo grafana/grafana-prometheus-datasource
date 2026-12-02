@@ -31,6 +31,7 @@ type session struct {
 	ctx         context.Context
 	pCtx        backend.PluginContext
 	contentType atomic.Value
+	accept      atomic.Value
 }
 
 // newSession serves the Mimir protobuf flag from a fake OFREP host, as Grafana does for a standalone plugin.
@@ -59,9 +60,27 @@ func newSession(t testing.TB, tgt target, flagOn bool) *session {
 	return s
 }
 
+// awaitFlagOn queries until the plugin asks for protobuf, because the flag reads as off until the plugin's first
+// OFREP answer arrives in the background.
+func (s *session) awaitFlagOn(tb testing.TB, query func() error) {
+	tb.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if err := query(); err != nil {
+			tb.Fatal(err)
+		}
+		if accept, _ := s.accept.Load().(string); strings.HasPrefix(accept, converter.MimirProtobufMediaType) {
+			return
+		}
+		if time.Now().After(deadline) {
+			tb.Fatal("the flag did not turn on within 5 s")
+		}
+	}
+}
+
 func (s *session) recordContentType() sdkhttpclient.Middleware {
 	return sdkhttpclient.NamedMiddlewareFunc("integration-content-type", func(_ sdkhttpclient.Options, next http.RoundTripper) http.RoundTripper {
 		return sdkhttpclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			s.accept.Store(req.Header.Get("Accept"))
 			res, err := next.RoundTrip(req)
 			if err == nil {
 				s.contentType.Store(res.Header.Get("Content-Type"))
@@ -109,10 +128,16 @@ func TestQueryData(t *testing.T) {
 				}
 				run := func(flagOn bool) (backend.DataResponse, string) {
 					s := newSession(t, tgt, flagOn)
-					res, err := s.svc.QueryData(s.ctx, &backend.QueryDataRequest{PluginContext: s.pCtx, Queries: []backend.DataQuery{{
-						RefID: "A", JSON: model, MaxDataPoints: points, Interval: step,
-						TimeRange: backend.TimeRange{From: anchor.Add(-window), To: anchor},
-					}}})
+					query := func() (*backend.QueryDataResponse, error) {
+						return s.svc.QueryData(s.ctx, &backend.QueryDataRequest{PluginContext: s.pCtx, Queries: []backend.DataQuery{{
+							RefID: "A", JSON: model, MaxDataPoints: points, Interval: step,
+							TimeRange: backend.TimeRange{From: anchor.Add(-window), To: anchor},
+						}}})
+					}
+					if flagOn {
+						s.awaitFlagOn(t, func() error { _, err := query(); return err })
+					}
+					res, err := query()
 					if err != nil {
 						t.Fatalf("QueryData (flag on %t): %v", flagOn, err)
 					}

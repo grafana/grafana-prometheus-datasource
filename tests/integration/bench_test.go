@@ -70,6 +70,9 @@ func BenchmarkQueryData(b *testing.B) {
 						RefID: "A", JSON: model, MaxDataPoints: int64(shape.points), Interval: step,
 						TimeRange: backend.TimeRange{From: anchor.Add(-time.Duration(shape.points-1) * step), To: anchor},
 					}}}
+					if flagOn {
+						s.awaitFlagOn(b, func() error { _, err := s.svc.QueryData(s.ctx, req); return err })
+					}
 					res, err := s.svc.QueryData(s.ctx, req)
 					if err != nil {
 						b.Fatal(err)

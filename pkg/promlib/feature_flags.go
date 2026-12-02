@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -11,7 +12,6 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/config"
 	"github.com/open-feature/go-sdk-contrib/providers/ofrep"
 	"github.com/open-feature/go-sdk/openfeature"
-	"golang.org/x/sync/singleflight"
 )
 
 const flagMimirProtobufResponses = "prometheus.mimir-protobuf-responses"
@@ -24,68 +24,83 @@ const (
 // mimirProtobufResponsesEnabled evaluates flagMimirProtobufResponses for this plugin process. Any discovery or
 // evaluation error turns it off.
 func (f *ofrepFlags) mimirProtobufResponsesEnabled(ctx context.Context, logger log.Logger) bool {
-	of, err := config.GrafanaConfigFromContext(ctx).OpenFeature()
+	of, err := f.openFeature(config.GrafanaConfigFromContext(ctx))
 	// promlib runs only as a standalone plugin, which can call only an OFREP host endpoint without credentials.
 	if err != nil || of.ProviderType != "ofrep" {
 		return false
 	}
 	// The targeting key is the plugin ID and not the stack, because per-stack keys at Prometheus traffic cost about
 	// 16,000 OFREP requests a second. Rules can target each plugin that embeds promlib, and the cluster the relay adds.
-	return f.isEnabled(ctx, logger, of, flagMimirProtobufResponses, backend.PluginConfigFromContext(ctx).PluginID)
+	return f.isEnabled(logger, of, flagMimirProtobufResponses, backend.PluginConfigFromContext(ctx).PluginID)
 }
 
-// ofrepFlags evaluates flags against the host's OFREP endpoint and caches each answer for the host's TTL. A failed
-// request keeps the previous answer.
+// ofrepFlags caches each answer of the host's OFREP endpoint for the host's TTL. A caller reads the cached answer, off
+// before the first, while one background request refreshes it, and a failed request keeps the previous answer.
 type ofrepFlags struct {
-	group     singleflight.Group
 	mu        sync.Mutex
 	providers map[string]*ofrep.Provider
 	answers   map[string]ofrepAnswer
+	config    atomic.Pointer[openFeatureConfig]
 }
 
 type ofrepAnswer struct {
-	enabled bool
-	expires time.Time
+	enabled    bool
+	expires    time.Time
+	refreshing bool
+}
+
+type openFeatureConfig struct {
+	raw [4]string
+	of  config.OpenFeatureConfig
+	err error
 }
 
 func newOFREPFlags() *ofrepFlags {
 	return &ofrepFlags{providers: map[string]*ofrep.Provider{}, answers: map[string]ofrepAnswer{}}
 }
 
-func (f *ofrepFlags) isEnabled(ctx context.Context, logger log.Logger, of config.OpenFeatureConfig, flag, targetingKey string) bool {
+func (f *ofrepFlags) isEnabled(logger log.Logger, of config.OpenFeatureConfig, flag, targetingKey string) bool {
 	key := flag + "|" + of.URL + "|" + targetingKey
-	if a, fresh := f.answer(key); fresh {
-		return a.enabled
-	}
-	v, _, _ := f.group.Do(key, func() (any, error) {
-		if a, fresh := f.answer(key); fresh {
-			return a, nil
-		}
-		flat := openfeature.FlattenedContext{openfeature.TargetingKey: targetingKey}
-		// Every caller in the TTL window shares the answer, so one caller's cancellation must not fail it.
-		detail := f.provider(of.URL).BooleanEvaluation(context.WithoutCancel(ctx), flag, false, flat)
-
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		a := f.answers[key]
-		if detail.Reason == openfeature.ErrorReason {
-			logger.Warn("Feature flag evaluation failed", "flag", flag, "error", detail.ResolutionError.Error())
-		} else {
-			a.enabled = detail.Value
-		}
-		a.expires = time.Now().Add(cmp.Or(of.CacheTTL, ofrepDefaultCacheTTL))
+	f.mu.Lock()
+	a := f.answers[key]
+	refresh := !a.refreshing && !time.Now().Before(a.expires)
+	if refresh {
+		a.refreshing = true
 		f.answers[key] = a
-		return a, nil
-	})
-	a, _ := v.(ofrepAnswer)
+	}
+	f.mu.Unlock()
+	if refresh {
+		go f.refresh(logger, of, flag, targetingKey, key)
+	}
 	return a.enabled
 }
 
-func (f *ofrepFlags) answer(key string) (ofrepAnswer, bool) {
+func (f *ofrepFlags) refresh(logger log.Logger, of config.OpenFeatureConfig, flag, targetingKey, key string) {
+	flat := openfeature.FlattenedContext{openfeature.TargetingKey: targetingKey}
+	detail := f.provider(of.URL).BooleanEvaluation(context.Background(), flag, false, flat)
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	a, ok := f.answers[key]
-	return a, ok && time.Now().Before(a.expires)
+	a := f.answers[key]
+	if detail.Reason == openfeature.ErrorReason {
+		logger.Warn("Feature flag evaluation failed", "flag", flag, "error", detail.ResolutionError.Error())
+	} else {
+		a.enabled = detail.Value
+	}
+	a.expires = time.Now().Add(cmp.Or(of.CacheTTL, ofrepDefaultCacheTTL))
+	a.refreshing = false
+	f.answers[key] = a
+}
+
+// openFeature parses the host's OpenFeature config again only when one of its values changes.
+func (f *ofrepFlags) openFeature(cfg *config.GrafanaCfg) (config.OpenFeatureConfig, error) {
+	raw := [4]string{cfg.Get(config.OpenFeatureProviderURL), cfg.Get(config.OpenFeatureProviderType), cfg.Get(config.OpenFeatureCacheTTL), cfg.Get(config.OpenFeatureContext)}
+	if c := f.config.Load(); c != nil && c.raw == raw {
+		return c.of, c.err
+	}
+	of, err := cfg.OpenFeature()
+	f.config.Store(&openFeatureConfig{raw: raw, of: of, err: err})
+	return of, err
 }
 
 func (f *ofrepFlags) provider(url string) *ofrep.Provider {

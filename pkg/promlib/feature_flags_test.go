@@ -81,13 +81,30 @@ func expireAnswers(f *ofrepFlags) {
 	}
 }
 
+// settled waits until no refresh is in flight and returns the cached answer.
+func settled(t *testing.T, f *ofrepFlags, ctx context.Context, logger log.Logger) bool {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, a := range f.answers {
+			if a.refreshing {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, time.Millisecond)
+	return f.mimirProtobufResponsesEnabled(ctx, logger)
+}
+
 func TestMimirProtobufResponsesEnabled(t *testing.T) {
 	logger := log.NewNullLogger()
 
-	t.Run("evaluates against the host endpoint once per TTL", func(t *testing.T) {
+	t.Run("off until the first answer, then evaluates against the host once per TTL", func(t *testing.T) {
 		host, ctx := ofrepHost(t, "ofrep")
 		f := newOFREPFlags()
-		assert.True(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		assert.False(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		assert.True(t, settled(t, f, ctx, logger))
 		assert.True(t, f.mimirProtobufResponsesEnabled(ctx, logger))
 		assert.Equal(t, []map[string]any{{"targetingKey": "prometheus"}}, host.requests(), "no stack attributes")
 	})
@@ -97,19 +114,25 @@ func TestMimirProtobufResponsesEnabled(t *testing.T) {
 		f := newOFREPFlags()
 		f.mimirProtobufResponsesEnabled(ctx, logger)
 		f.mimirProtobufResponsesEnabled(backend.WithPluginContext(ctx, backend.PluginContext{PluginID: "grafana-amazonprometheus-datasource", Namespace: "stacks-1"}), logger)
-		assert.Equal(t, []map[string]any{{"targetingKey": "prometheus"}, {"targetingKey": "grafana-amazonprometheus-datasource"}}, host.requests())
+		settled(t, f, ctx, logger)
+		assert.ElementsMatch(t, []map[string]any{{"targetingKey": "prometheus"}, {"targetingKey": "grafana-amazonprometheus-datasource"}}, host.requests())
 	})
 
 	t.Run("off when the host serves false", func(t *testing.T) {
 		host, ctx := ofrepHost(t, "ofrep")
 		host.set(http.StatusOK, false)
-		assert.False(t, newOFREPFlags().mimirProtobufResponsesEnabled(ctx, logger))
+		f := newOFREPFlags()
+		assert.False(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		assert.False(t, settled(t, f, ctx, logger))
+		assert.Len(t, host.requests(), 1)
 	})
 
 	for _, providerType := range []string{"features-service", "static"} {
 		t.Run("off with no request on a "+providerType+" host", func(t *testing.T) {
 			host, ctx := ofrepHost(t, providerType)
-			assert.False(t, newOFREPFlags().mimirProtobufResponsesEnabled(ctx, logger))
+			f := newOFREPFlags()
+			assert.False(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+			assert.False(t, settled(t, f, ctx, logger))
 			assert.Empty(t, host.requests())
 		})
 	}
@@ -120,22 +143,28 @@ func TestMimirProtobufResponsesEnabled(t *testing.T) {
 
 	t.Run("off when host discovery is malformed", func(t *testing.T) {
 		ctx := withOpenFeatureConfig(context.Background(), "ofrep", "http://flags.invalid", `not json`)
-		assert.False(t, newOFREPFlags().mimirProtobufResponsesEnabled(ctx, logger))
+		f := newOFREPFlags()
+		assert.False(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		assert.False(t, f.mimirProtobufResponsesEnabled(ctx, logger))
 	})
 
 	t.Run("off when the first request fails", func(t *testing.T) {
 		host, ctx := ofrepHost(t, "ofrep")
 		host.set(http.StatusInternalServerError, true)
-		assert.False(t, newOFREPFlags().mimirProtobufResponsesEnabled(ctx, logger))
+		f := newOFREPFlags()
+		f.mimirProtobufResponsesEnabled(ctx, logger)
+		assert.False(t, settled(t, f, ctx, logger))
 	})
 
 	t.Run("a failed refresh keeps the previous answer", func(t *testing.T) {
 		host, ctx := ofrepHost(t, "ofrep")
 		f := newOFREPFlags()
-		require.True(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		f.mimirProtobufResponsesEnabled(ctx, logger)
+		require.True(t, settled(t, f, ctx, logger))
 		expireAnswers(f)
 		host.set(http.StatusInternalServerError, false)
-		assert.True(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		assert.True(t, f.mimirProtobufResponsesEnabled(ctx, logger), "the expired answer is served during the refresh")
+		assert.True(t, settled(t, f, ctx, logger))
 		assert.Len(t, host.requests(), 2)
 	})
 
@@ -144,17 +173,45 @@ func TestMimirProtobufResponsesEnabled(t *testing.T) {
 		f := newOFREPFlags()
 		f.mimirProtobufResponsesEnabled(ctx, logger)
 		f.mimirProtobufResponsesEnabled(backend.WithPluginContext(ctx, backend.PluginContext{PluginID: "prometheus", Namespace: "stacks-2"}), logger)
+		settled(t, f, ctx, logger)
 		assert.Len(t, host.requests(), 1)
 	})
 
-	t.Run("a cancelled caller still caches the answer", func(t *testing.T) {
+	t.Run("a cancelled caller does not stop the refresh", func(t *testing.T) {
 		host, ctx := ofrepHost(t, "ofrep")
 		f := newOFREPFlags()
 		cancelled, cancel := context.WithCancelCause(ctx)
 		cancel(errors.New("query cancelled"))
-		assert.True(t, f.mimirProtobufResponsesEnabled(cancelled, logger))
-		assert.True(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		f.mimirProtobufResponsesEnabled(cancelled, logger)
+		assert.True(t, settled(t, f, ctx, logger))
 		assert.Len(t, host.requests(), 1)
+	})
+
+	t.Run("a caller does not wait for a slow host", func(t *testing.T) {
+		release := make(chan struct{})
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /ofrep/v1/evaluate/flags/"+flagMimirProtobufResponses, func(w http.ResponseWriter, _ *http.Request) {
+			<-release
+			_, _ = fmt.Fprintf(w, `{"key":%q,"value":true,"reason":"TARGETING_MATCH","variant":"v"}`, flagMimirProtobufResponses)
+		})
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+		t.Cleanup(func() { close(release) })
+		ctx := backend.WithPluginContext(withOpenFeatureConfig(context.Background(), "ofrep", server.URL, ""), backend.PluginContext{PluginID: "prometheus"})
+		f := newOFREPFlags()
+		start := time.Now()
+		for range 100 {
+			assert.False(t, f.mimirProtobufResponsesEnabled(ctx, logger))
+		}
+		assert.Less(t, time.Since(start), time.Second)
+	})
+
+	t.Run("parses the host config once while it does not change", func(t *testing.T) {
+		_, ctx := ofrepHost(t, "ofrep")
+		f := newOFREPFlags()
+		settled(t, f, ctx, logger)
+		allocs := testing.AllocsPerRun(100, func() { f.mimirProtobufResponsesEnabled(ctx, logger) })
+		assert.LessOrEqual(t, allocs, 1.0, "only the cache key")
 	})
 }
 
