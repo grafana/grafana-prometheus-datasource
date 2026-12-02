@@ -1,5 +1,9 @@
 # grafana-prometheus-datasource
 
+## 13.3.2
+
+🐛 Return one frame per series for an instant `longVector` result whose series share few label names. The numeric-long frame holds a cell for every series and label name, so for these results it grew much larger than the reply.
+
 ## 13.3.1
 
 🐛 Bump fast-uri to 3.1.9 in the lockfile. ([#460](https://github.com/grafana/grafana-prometheus-datasource/pull/460))
