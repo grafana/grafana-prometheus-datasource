@@ -15,6 +15,7 @@ import (
 
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/client"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/instrumentation"
+	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/internal/featureflags"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/models"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/querydata"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/resource"
@@ -85,8 +86,6 @@ func (s *Service) Dispose() {
 }
 
 func newInstanceSettings(httpClientProvider *sdkhttpclient.Provider, log log.Logger, extendOptions ExtendOptions) datasource.InstanceFactoryFunc {
-	// The SDK rebuilds an instance whenever its settings change, so the flag cache lives outside the instance.
-	flags := newOFREPFlags()
 	return func(ctx context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
 		// Parsed once and shared for consumers below.
 		jsonData, err := models.ParsePromOptions(settings)
@@ -144,7 +143,7 @@ func newInstanceSettings(httpClientProvider *sdkhttpclient.Provider, log log.Log
 			log,
 			featureToggles,
 			queryClientOptions(jsonData, func(ctx context.Context) bool {
-				return flags.mimirProtobufResponsesEnabled(ctx, log)
+				return featureflags.Enabled(ctx, log, flagMimirProtobufResponses)
 			})...,
 		)
 		if err != nil {
@@ -164,6 +163,9 @@ func newInstanceSettings(httpClientProvider *sdkhttpclient.Provider, log log.Log
 		}, nil
 	}
 }
+
+// flagMimirProtobufResponses is evaluated per plugin ID, so a rule can turn it on for a plugin but not for a stack.
+const flagMimirProtobufResponses = "prometheus.mimir-protobuf-responses"
 
 // queryClientOptions keeps JSON responses for a datasource that requests query stats, because Mimir's protobuf
 // response has no stats.

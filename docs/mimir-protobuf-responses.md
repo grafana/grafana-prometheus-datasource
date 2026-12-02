@@ -29,7 +29,13 @@ Each plugin process caches the answer for the `cache_ttl` of
 `[feature_toggles.openfeature]` (1 minute by default). A query never waits for
 the OFREP server. It reads the cached answer, while one request in the
 background refreshes an expired answer. Before the first answer arrives, the
-flag is off. A failed request keeps the previous answer.
+flag is off.
+
+If the OFREP server cannot be reached, or it returns a server, authentication or
+rate-limit error, the plugin keeps the last answer. It keeps that answer for up
+to 10 minutes after the answer expires, and tries again after the `cache_ttl` or
+1 minute, whichever is shorter. Any other failure, for example a flag that does
+not exist, turns the flag off at once.
 
 ## What changes when the flag is on
 
