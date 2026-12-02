@@ -24,6 +24,8 @@ func logf(format string, a ...any) {
 type Options struct {
 	// MaxSeries is the most series a matrix or vector result may hold. Zero means no limit.
 	MaxSeries int
+	// LongVector reads a vector result into one numeric-long frame instead of one numeric-multi frame per series.
+	LongVector bool
 }
 
 // ErrMaxSeriesExceeded is the error for a result with more series than Options.MaxSeries.
@@ -311,7 +313,11 @@ func totalQueryableSamples(stats any) (float64, bool) {
 func readResult(resultType string, rsp backend.DataResponse, iter *sdkjsoniter.Iterator, opt Options, encodingFlags []string) backend.DataResponse {
 	switch resultType {
 	case "matrix", "vector":
-		rsp = readMatrixOrVectorMulti(iter, resultType, opt)
+		if resultType == "vector" && opt.LongVector {
+			rsp = readVectorLong(iter, opt.MaxSeries)
+		} else {
+			rsp = readMatrixOrVectorMulti(iter, resultType, opt)
+		}
 		if rsp.Error != nil {
 			return rsp
 		}
@@ -740,20 +746,6 @@ func newSeriesFrame(resultType string, labels data.Labels, times []time.Time, va
 	return frame
 }
 
-func newHeatmapFrame(labels data.Labels, histogram *histogramInfo) *data.Frame {
-	frame := data.NewFrame("",
-		data.NewField("xMax", labels, histogram.times),
-		data.NewField("yMin", labels, histogram.yMins),
-		data.NewField("yMax", labels, histogram.yMaxes),
-		data.NewField("count", labels, histogram.counts),
-		data.NewField("yLayout", labels, histogram.yLayouts),
-	)
-	frame.Meta = &data.FrameMeta{
-		Type: "heatmap-cells",
-	}
-	return frame
-}
-
 // histogramSizeHint presizes histogram fields only after two series of equal size, so sharply ragged responses do not overallocate.
 type histogramSizeHint struct {
 	previous int
@@ -771,6 +763,123 @@ func (h *histogramSizeHint) observe(size int) {
 		h.size = 0
 	}
 	h.previous = size
+}
+
+// readVectorLong reads a vector result into one numeric-long frame with the columns and rows that
+// transformDFToTable in @grafana/prometheus builds from one frame per series.
+func readVectorLong(iter *sdkjsoniter.Iterator, maxSeries int) backend.DataResponse {
+	rsp := backend.DataResponse{}
+	var times []time.Time
+	var values []float64
+	var rows []data.Labels
+	keyCounts := map[string]int{}
+	var labelKeys []string
+	seriesCount := 0
+
+	for more, err := iter.ReadArray(); more; more, err = iter.ReadArray() {
+		if err != nil {
+			return rspErr(err)
+		}
+		seriesCount++
+		if maxSeries > 0 && seriesCount > maxSeries {
+			return maxSeriesExceeded(maxSeries)
+		}
+
+		var labels data.Labels
+		var histogram *histogramInfo
+		var t time.Time
+		var v float64
+		hasValue := false
+
+		for l1Field, err := iter.ReadObject(); l1Field != ""; l1Field, err = iter.ReadObject() {
+			if err != nil {
+				return rspErr(err)
+			}
+			switch l1Field {
+			case "metric":
+				if err = iter.ReadVal(&labels); err != nil {
+					return rspErr(err)
+				}
+
+			case "value":
+				if t, v, err = readTimeValuePair(iter); err != nil {
+					return rspErr(err)
+				}
+				hasValue = true
+
+			case "histogram":
+				histogram = newHistogramInfo(0)
+				if err = readHistogram(iter, histogram); err != nil {
+					return rspErr(err)
+				}
+
+			default:
+				if err = iter.Skip(); err != nil {
+					return rspErr(err)
+				}
+				logf("readVectorLong: %s\n", l1Field)
+			}
+		}
+
+		if histogram != nil {
+			rsp.Frames = append(rsp.Frames, newHeatmapFrame(labels, histogram))
+			continue
+		}
+		if !hasValue {
+			continue
+		}
+
+		times = append(times, t)
+		values = append(values, v)
+		rows = append(rows, labels)
+		var newKeys []string
+		for key := range labels {
+			if keyCounts[key] == 0 {
+				newKeys = append(newKeys, key)
+			}
+			keyCounts[key]++
+		}
+		// Columns appear in first-seen order, and each series adds its new keys sorted.
+		slices.Sort(newKeys)
+		labelKeys = append(labelKeys, newKeys...)
+	}
+
+	if len(times) == 0 {
+		return rsp
+	}
+
+	fields := make([]*data.Field, 0, len(labelKeys)+2)
+	fields = append(fields, data.NewField(data.TimeSeriesTimeFieldName, nil, times))
+	fields = append(fields, labelFields(labelKeys, keyCounts, rows)...)
+	fields = append(fields, data.NewField(data.TimeSeriesValueFieldName, nil, values))
+
+	frame := data.NewFrame("", fields...)
+	frame.Meta = &data.FrameMeta{
+		Type:        data.FrameTypeNumericLong,
+		Custom:      resultTypeToCustomMeta("vector"),
+		TypeVersion: data.FrameTypeVersion{0, 1},
+	}
+	rsp.Frames = append(data.Frames{frame}, rsp.Frames...)
+	return rsp
+}
+
+// labelFields returns one nullable string field per key, with nil for each series that lacks the label, so a
+// long reader does not add the label with an empty value. Prometheus treats an empty label value as no label.
+func labelFields(keys []string, keyCounts map[string]int, rows []data.Labels) []*data.Field {
+	fields := make([]*data.Field, len(keys))
+	for k, key := range keys {
+		cells := make([]string, 0, keyCounts[key])
+		field := data.NewFieldFromFieldType(data.FieldTypeNullableString, len(rows))
+		field.Name = key
+		for r, labels := range rows {
+			if v := labels[key]; v != "" {
+				cells = append(cells, v)
+				field.Set(r, &cells[len(cells)-1])
+			}
+		}
+		fields[k] = field
+	}
+	return fields
 }
 
 func readTimeValuePair(iter *sdkjsoniter.Iterator) (time.Time, float64, error) {
@@ -816,6 +925,20 @@ func newHistogramInfo(size int) *histogramInfo {
 		counts:   make([]float64, 0, size),
 		yLayouts: make([]int8, 0, size),
 	}
+}
+
+func newHeatmapFrame(labels data.Labels, histogram *histogramInfo) *data.Frame {
+	frame := data.NewFrame("",
+		data.NewField("xMax", labels, histogram.times),
+		data.NewField("yMin", labels, histogram.yMins),
+		data.NewField("yMax", labels, histogram.yMaxes),
+		data.NewField("count", labels, histogram.counts),
+		data.NewField("yLayout", labels, histogram.yLayouts),
+	)
+	frame.Meta = &data.FrameMeta{
+		Type: "heatmap-cells",
+	}
+	return frame
 }
 
 // This will read a single sparse histogram

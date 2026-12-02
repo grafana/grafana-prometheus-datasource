@@ -76,7 +76,10 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 		// decompress it.
 		// Query requests are always constructed fresh inside the plugin (client.go)
 		// with no external Accept-Encoding, so Go's transparent decompression applies.
-		opt := converter.Options{MaxSeries: s.seriesLimit(ctx)}
+		opt := converter.Options{
+			MaxSeries:  s.seriesLimit(ctx),
+			LongVector: q.LongVector && queryType == models.InstantQueryType,
+		}
 		var r backend.DataResponse
 		if isMimirProtobuf(res.Header.Get("Content-Type")) {
 			instrumentation.UpdateQueryResponseFormatMetrics(instrumentation.FormatMimirProtobuf)
@@ -97,7 +100,11 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 
 		// The ExecutedQueryString can be viewed in QueryInspector in UI
 		for i, frame := range r.Frames {
-			addMetadataToMultiFrame(q, frame)
+			if frame.Meta != nil && frame.Meta.Type == data.FrameTypeNumericLong {
+				addMetadataToLongFrame(q, frame)
+			} else {
+				addMetadataToMultiFrame(q, frame)
+			}
 			if i == 0 {
 				frame.Meta.ExecutedQueryString = executedQueryString(q)
 				if frame.Meta.Custom == nil {
@@ -296,6 +303,15 @@ func addMetadataToMultiFrame(q *models.Query, frame *data.Frame) {
 	valueField := frame.Fields[1]
 	if n, ok := valueField.Labels["__name__"]; ok {
 		valueField.Name = n
+	}
+}
+
+// addMetadataToLongFrame sets no DisplayNameFromDS, because every series shares the one value column.
+func addMetadataToLongFrame(q *models.Query, frame *data.Frame) {
+	frame.Fields[0].Config = &data.FieldConfig{Interval: float64(q.Step.Milliseconds())}
+	filterable := true
+	for _, f := range frame.Fields[1 : len(frame.Fields)-1] {
+		f.Config = &data.FieldConfig{Filterable: &filterable}
 	}
 }
 

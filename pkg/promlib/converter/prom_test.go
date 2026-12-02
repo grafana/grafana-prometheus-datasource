@@ -251,23 +251,23 @@ func assertNumericStringValues(t *testing.T, field *data.Field) {
 }
 
 func TestReadPrometheusStyleResultMaxSeries(t *testing.T) {
-	read := func(t *testing.T, name string, maxSeries int) backend.DataResponse {
+	read := func(t *testing.T, name string, opt Options) backend.DataResponse {
 		t.Helper()
 		// nolint:gosec
 		f, err := os.Open(path.Join("testdata", name+".json"))
 		require.NoError(t, err)
 		defer func() { _ = f.Close() }()
-		return ReadPrometheusStyleResult(jsoniter.Parse(sdkjsoniter.ConfigDefault, f, 1024), Options{MaxSeries: maxSeries})
+		return ReadPrometheusStyleResult(jsoniter.Parse(sdkjsoniter.ConfigDefault, f, 1024), opt)
 	}
 
 	t.Run("series count at the limit is returned in full", func(t *testing.T) {
-		rsp := read(t, "prom-vector", 5)
+		rsp := read(t, "prom-vector", Options{MaxSeries: 5})
 		require.NoError(t, rsp.Error)
 		require.Len(t, rsp.Frames, 5)
 	})
 
 	t.Run("zero means no limit", func(t *testing.T) {
-		rsp := read(t, "prom-vector", 0)
+		rsp := read(t, "prom-vector", Options{})
 		require.NoError(t, rsp.Error)
 		require.Len(t, rsp.Frames, 5)
 	})
@@ -275,7 +275,7 @@ func TestReadPrometheusStyleResultMaxSeries(t *testing.T) {
 	t.Run("series count over the limit fails without frames", func(t *testing.T) {
 		for _, name := range []string{"prom-vector", "prom-matrix", "prom-matrix-histogram-partitioned"} {
 			t.Run(name, func(t *testing.T) {
-				rsp := read(t, name, 1)
+				rsp := read(t, name, Options{MaxSeries: 1})
 				require.ErrorIs(t, rsp.Error, ErrMaxSeriesExceeded)
 				require.ErrorContains(t, rsp.Error, "more than 1 series")
 				require.ErrorContains(t, rsp.Error, "err-prometheus-max-series-per-query")
@@ -283,5 +283,11 @@ func TestReadPrometheusStyleResultMaxSeries(t *testing.T) {
 				require.Empty(t, rsp.Frames)
 			})
 		}
+	})
+
+	t.Run("a long vector over the limit fails without frames", func(t *testing.T) {
+		rsp := read(t, "prom-vector", Options{MaxSeries: 1, LongVector: true})
+		require.ErrorIs(t, rsp.Error, ErrMaxSeriesExceeded)
+		require.Empty(t, rsp.Frames)
 	})
 }

@@ -25,6 +25,12 @@ var (
 		Help:      "The total amount of query results that held more series than the series limit",
 	})
 
+	queryPanicCounter = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "grafana",
+		Name:      "prometheus_plugin_backend_query_panic_count",
+		Help:      "The total amount of query panics that the plugin recovered from and returned as query errors",
+	})
+
 	queryResponseFormatCounter = promauto.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "grafana",
 		Name:      "prometheus_plugin_backend_query_response_format_count",
@@ -76,6 +82,11 @@ func UpdateSeriesLimitExceededMetrics() {
 // UpdateQueryResponseFormatMetrics records the format of a query response that the plugin decodes.
 func UpdateQueryResponseFormatMetrics(format string) {
 	queryResponseFormatCounter.WithLabelValues(format).Inc()
+}
+
+// UpdateQueryPanicMetrics records a query panic that the plugin recovered from.
+func UpdateQueryPanicMetrics() {
+	queryPanicCounter.Inc()
 }
 
 func getErrorSource(err error, resp *backend.QueryDataResponse) string {

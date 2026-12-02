@@ -11,7 +11,8 @@ require (
 	github.com/grafana/grafana-prometheus-datasource/pkg/promlib v0.0.22
 	github.com/klauspost/compress v1.20.3
 	github.com/magefile/mage v1.17.2
-	github.com/prometheus/prometheus v0.315.0
+	github.com/prometheus/client_golang v1.25.0
+	github.com/prometheus/prometheus v0.315.1
 	github.com/stretchr/testify v1.12.1
 	k8s.io/kube-openapi v0.0.0-20260929181212-2cfbdf149b9a
 )
@@ -49,8 +50,8 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grafana/dsconfig/dsconfig v0.0.13 // indirect
-	github.com/grafana/dskit v0.0.0-20260928073014-b6a53f6bee29 // indirect
-	github.com/grafana/grafana/apps/scope v0.0.0-20260930131613-fc95ee9133b2 // indirect
+	github.com/grafana/dskit v0.0.0-20261104230502-5490ebb9aba4 // indirect
+	github.com/grafana/grafana/apps/scope v0.0.0-20261106150213-2ec4c98d1619 // indirect
 	github.com/grafana/grafana/pkg/apimachinery v0.0.0-20260930131954-55e5c6f545c0 // indirect
 	github.com/grafana/otel-profiling-go v0.7.0 // indirect
 	github.com/grafana/pyroscope-go/godeltaprof v0.1.12 // indirect
@@ -82,12 +83,11 @@ require (
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/patrickmn/go-cache v2.1.0+incompatible // indirect
 	github.com/pierrec/lz4/v4 v4.1.33 // indirect
-	github.com/prometheus/client_golang v1.25.0 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
-	github.com/stretchr/objx v0.7.0 // indirect
+	github.com/stretchr/objx v0.8.0 // indirect
 	github.com/unknwon/bra v0.0.0-20200517080246-1e3013ecaff8 // indirect
 	github.com/unknwon/com v1.0.1 // indirect
 	github.com/unknwon/log v0.0.0-20200308114134-929b1006e34a // indirect
@@ -122,9 +122,9 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/fsnotify/fsnotify.v1 v1.4.7 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
-	k8s.io/apimachinery v0.37.1 // indirect
+	k8s.io/apimachinery v0.37.2 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
-	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
+	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
