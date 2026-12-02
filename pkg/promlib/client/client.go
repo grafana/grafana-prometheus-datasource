@@ -91,7 +91,10 @@ func (c *Client) QueryInstant(ctx context.Context, q *models.Query) (*http.Respo
 	if err != nil {
 		return nil, err
 	}
-	c.setQueryAccept(req)
+	// The protobuf decoder builds one frame per series, so a long vector query stays on JSON.
+	if !q.LongVector {
+		c.setQueryAccept(req)
+	}
 
 	return c.doer.Do(req)
 }

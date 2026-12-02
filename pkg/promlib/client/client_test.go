@@ -199,6 +199,11 @@ func TestClientMimirProtobufAccept(t *testing.T) {
 	calls := map[string]func(*Client) (*http.Response, error){
 		"range":   func(c *Client) (*http.Response, error) { return c.QueryRange(context.Background(), q) },
 		"instant": func(c *Client) (*http.Response, error) { return c.QueryInstant(context.Background(), q) },
+		"instant long vector": func(c *Client) (*http.Response, error) {
+			long := *q
+			long.LongVector = true
+			return c.QueryInstant(context.Background(), &long)
+		},
 		"exemplars": func(c *Client) (*http.Response, error) {
 			return c.QueryExemplars(context.Background(), q)
 		},
