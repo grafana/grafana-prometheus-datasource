@@ -135,6 +135,7 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 		errResp := backend.DataResponse{
 			Error:       fmt.Errorf("unexpected response with status code %d: %s", statusCode, tb),
 			ErrorSource: backend.ErrorSourceFromHTTPStatus(statusCode),
+			Status:      backend.Status(statusCode),
 		}
 
 		f := data.NewFrame("")
