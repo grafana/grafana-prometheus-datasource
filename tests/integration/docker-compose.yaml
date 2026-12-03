@@ -24,13 +24,13 @@ services:
     ports: ['39040:9090']
 
   mimir:
-    image: grafana/mimir:3.2.6@sha256:32d79dc873a804d4dbf2724afcbb7b141553b5ed9118f9295972c4bb2982d6fd
+    image: grafana/mimir:3.2.7@sha256:f040b3af6573f8f84403888ff121b45f0d981369622a5f93740d157367346fa6
     command: [-config.file=/etc/mimir.yaml]
     volumes: ['./config/mimir.yaml:/etc/mimir.yaml:ro']
     ports: ['39009:9009']
 
   cortex:
-    image: cortexproject/cortex:v1.21.1@sha256:8577eb292a011806a37ad2a6eb01584ff68563a4a428cb67a5b5d4febd1f5d8a
+    image: cortexproject/cortex:v1.22.0@sha256:29627bff114372a26b5c867887d4568a0d04adb976a9babe601e3d4c4b62c961
     command:
       [-config.file=/etc/cortex.yaml, '-target=distributor,ingester,querier,query-frontend,store-gateway,compactor']
     volumes: ['./config/cortex.yaml:/etc/cortex.yaml:ro']
