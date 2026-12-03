@@ -25,6 +25,12 @@ var (
 		Help:      "The total amount of query replies failed because they were too large to send to Grafana",
 	})
 
+	seriesLimitExceededCounter = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "grafana",
+		Name:      "prometheus_plugin_backend_series_limit_exceeded_count",
+		Help:      "The total amount of query results that held more series than the series limit",
+	})
+
 	queryPanicCounter = promauto.NewCounter(prometheus.CounterOpts{
 		Namespace: "grafana",
 		Name:      "prometheus_plugin_backend_query_panic_count",
@@ -61,6 +67,11 @@ func UpdateJsonDataLenientTypeMetrics(fromValueType, toValueType, outcome string
 // UpdateReplySizeGuardMetrics records a query reply failed because it was too large to send to Grafana.
 func UpdateReplySizeGuardMetrics() {
 	replySizeGuardCounter.Inc()
+}
+
+// UpdateSeriesLimitExceededMetrics records a query result that held more series than the series limit.
+func UpdateSeriesLimitExceededMetrics() {
+	seriesLimitExceededCounter.Inc()
 }
 
 // UpdateQueryPanicMetrics records a query panic that the plugin recovered from.
