@@ -243,6 +243,7 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
               naturalLanguage={query.naturalLanguage}
               onChange={onNaturalLanguageChange}
               onRunQuery={onRunQuery}
+              onEditAsCode={() => onEditorModeChange(QueryEditorMode.Code)}
             />
           </div>
         )}

@@ -324,6 +324,16 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await expectCodeEditor();
   });
 
+  it('opens the built query in Code', async () => {
+    // The mode writes code-mode queries, so the query is already one when the button is pressed.
+    renderWithProps({ editorMode: QueryEditorMode.Code }, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
+    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
+    act(() => latestProps?.onEditAsCode?.());
+    await expectCodeEditor();
+    expect(screen.getByLabelText('Code')).toBeChecked();
+  });
+
   it('offers the mode in the Builder and Code toggle too', async () => {
     renderWithProps({}, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByLabelText('Natural language'));

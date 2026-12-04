@@ -25,4 +25,6 @@ export interface NaturalLanguageQueryProps {
   onAvailabilityChange(available: boolean): void;
   onChange(update: NaturalLanguageQueryUpdate): void;
   onRunQuery(): void;
+  /** Leaves the mode for Code with the query it built. The button shows only when this is given. */
+  onEditAsCode?(): void;
 }
