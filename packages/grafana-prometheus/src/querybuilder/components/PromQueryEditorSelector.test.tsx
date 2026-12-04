@@ -305,24 +305,31 @@ describe('PromQueryEditorSelector natural language mode', () => {
     expect(usePluginComponent).not.toHaveBeenCalled();
   });
 
-  it('builds on the latest query when the component calls back from an earlier render', async () => {
+  it('uses the latest query and handlers when the component calls back from an earlier render', async () => {
     const { onChange, rerender } = renderWithProps({}, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByLabelText(NL_OPTION));
-    const earlierOnChange = latestProps?.onChange;
+    const earlier = latestProps;
+    onChange.mockClear();
 
+    const nextOnChange = jest.fn();
+    const nextOnRunQuery = jest.fn();
     rerender(
       <PromQueryEditorSelector
         {...defaultProps}
         app={CoreApp.Explore}
         query={{ ...defaultQuery, legendFormat: '{{job}}' }}
-        onChange={onChange}
+        onChange={nextOnChange}
+        onRunQuery={nextOnRunQuery}
       />
     );
-    act(() => earlierOnChange?.({ naturalLanguage: 'cpu', expr: 'rate(cpu_seconds_total[5m])' }));
+    act(() => earlier?.onChange({ naturalLanguage: 'cpu', expr: 'rate(cpu_seconds_total[5m])' }));
+    act(() => earlier?.onRunQuery());
 
-    expect(onChange).toHaveBeenLastCalledWith(
+    expect(nextOnChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ expr: 'rate(cpu_seconds_total[5m])', legendFormat: '{{job}}' })
     );
+    expect(nextOnRunQuery).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('ends the mode when the component goes away', async () => {

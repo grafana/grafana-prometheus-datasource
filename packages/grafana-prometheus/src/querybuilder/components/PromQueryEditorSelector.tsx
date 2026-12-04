@@ -70,12 +70,6 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
   // Elsewhere the Assistant app isn't looked up at all, so other editors don't load it.
   const naturalLanguageOffered = app === CoreApp.Explore && datasource.type === 'prometheus';
   const naturalLanguage = naturalLanguageOffered && naturalLanguageAvailable && naturalLanguageSelected;
-  // The Assistant component stays mounted, hidden, after the user switches to Builder or Code, and can
-  // still call back, for example when a slow answer arrives, or with a callback from an earlier render.
-  // The ref lets those callbacks see that the mode is off, so they don't overwrite the query the user is
-  // now editing, and build on the latest query rather than the one from their render.
-  const latest = useRef({ naturalLanguage, query });
-  latest.current = { naturalLanguage, query };
 
   const onEditorModeChange = useCallback(
     (newMetricEditorMode: EditorView) => {
@@ -125,11 +119,11 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
 
   // The query stays a code-mode query, so it runs and opens in a Grafana without the mode.
   const onNaturalLanguageChange = (update: NaturalLanguageQueryUpdate) => {
-    if (!latest.current.naturalLanguage) {
+    if (!naturalLanguage) {
       return;
     }
     onChangeInternal({
-      ...latest.current.query,
+      ...query,
       editorMode: QueryEditorMode.Code,
       naturalLanguage: update.naturalLanguage,
       ...(update.expr !== undefined && { expr: update.expr }),
@@ -137,10 +131,21 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     });
   };
   const onNaturalLanguageRunQuery = () => {
-    if (latest.current.naturalLanguage) {
+    if (naturalLanguage) {
       onRunQuery();
     }
   };
+  // The Assistant component stays mounted, hidden, after the user switches to Builder or Code, and can
+  // still call back, for example when a slow answer arrives, or with a callback from an earlier render.
+  // It gets stable callbacks that call the latest render's handlers, so a late call sees whether the mode
+  // is still on, builds on the current query, and reaches the current onChange and onRunQuery.
+  const naturalLanguageHandlers = useRef({ onChange: onNaturalLanguageChange, onRunQuery: onNaturalLanguageRunQuery });
+  naturalLanguageHandlers.current = { onChange: onNaturalLanguageChange, onRunQuery: onNaturalLanguageRunQuery };
+  const onNaturalLanguageChangeLatest = useCallback(
+    (update: NaturalLanguageQueryUpdate) => naturalLanguageHandlers.current.onChange(update),
+    []
+  );
+  const onNaturalLanguageRunQueryLatest = useCallback(() => naturalLanguageHandlers.current.onRunQuery(), []);
 
   const onShowExplainChange = (e: SyntheticEvent<HTMLInputElement>) => {
     setExplain(e.currentTarget.checked);
@@ -246,8 +251,8 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
             datasource={{ uid: datasource.uid, type: datasource.type, name: datasource.name }}
             refId={query.refId}
             naturalLanguage={query.naturalLanguage}
-            onChange={onNaturalLanguageChange}
-            onRunQuery={onNaturalLanguageRunQuery}
+            onChange={onNaturalLanguageChangeLatest}
+            onRunQuery={onNaturalLanguageRunQueryLatest}
           />
         )}
         {!naturalLanguage && editorMode === QueryEditorMode.Code && (
