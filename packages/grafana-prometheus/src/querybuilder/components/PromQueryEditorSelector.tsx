@@ -1,25 +1,28 @@
 // Core Grafana history https://github.com/grafana/grafana/blob/v11.0.0-preview/public/app/plugins/datasource/prometheus/querybuilder/components/PromQueryEditorSelector.tsx
+import { css } from '@emotion/css';
 import { isEqual } from 'lodash';
-import { memo, type SyntheticEvent, useCallback, useEffect, useState } from 'react';
+import { memo, type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { QueryWithAssistantButton } from '@grafana/assistant';
-import { CoreApp, LoadingState } from '@grafana/data';
+import { CoreApp, type GrafanaTheme2, LoadingState } from '@grafana/data';
 import { selectors } from '@grafana/e2e-selectors';
 import { t, Trans } from '@grafana/i18n';
 import { EditorHeader, EditorRows, FlexItem } from '@grafana/plugin-ui';
 import { config, reportInteraction } from '@grafana/runtime';
-import { Button, ConfirmModal, Space } from '@grafana/ui';
+import { Button, ConfirmModal, Space, useStyles2 } from '@grafana/ui';
 
 import { type PromQueryEditorProps } from '../../components/types';
 import { type PromQuery } from '../../types';
 import { QueryPatternsModal } from '../QueryPatternsModal';
 import { promQueryEditorExplainKey, useFlag } from '../hooks/useFlag';
 import { buildVisualQueryFromString } from '../parsing';
-import { QueryEditorModeToggle } from '../shared/QueryEditorModeToggle';
+import { NATURAL_LANGUAGE_MODE, type NaturalLanguageQueryUpdate } from '../shared/naturalLanguage';
+import { type EditorView, QueryEditorModeToggle } from '../shared/QueryEditorModeToggle';
 import { QueryHeaderSwitch } from '../shared/QueryHeaderSwitch';
 import { QueryEditorMode } from '../shared/types';
 import { changeEditorMode, getQueryWithDefaults } from '../state';
 
+import { NaturalLanguageQueryMode } from './NaturalLanguageQueryMode';
 import { PromQueryBuilderContainer } from './PromQueryBuilderContainer';
 import { PromQueryBuilderOptions } from './PromQueryBuilderOptions';
 import { PromQueryCodeEditor } from './PromQueryCodeEditor';
@@ -42,6 +45,17 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
   const [queryPatternsModalOpen, setQueryPatternsModalOpen] = useState(false);
   const [dataIsStale, setDataIsStale] = useState(false);
   const { flag: explain, setFlag: setExplain } = useFlag(promQueryEditorExplainKey);
+  const styles = useStyles2(getStyles);
+  const [naturalLanguageAvailable, setNaturalLanguageAvailable] = useState(false);
+  const [naturalLanguageSelected, setNaturalLanguageSelected] = useState(false);
+  // If the Assistant app stops offering the mode, drop back to Builder or Code, and don't reopen the
+  // mode by itself if the app offers it again later.
+  const onNaturalLanguageAvailabilityChange = useCallback((available: boolean) => {
+    setNaturalLanguageAvailable(available);
+    if (!available) {
+      setNaturalLanguageSelected(false);
+    }
+  }, []);
 
   const query = getQueryWithDefaults(props.query, app, defaultEditor);
   // This should be filled in from the defaults by now.
@@ -51,14 +65,25 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     config.featureToggles.queryWithAssistant &&
     (app === CoreApp.Explore || app === CoreApp.Dashboard || app === CoreApp.PanelEditor);
 
+  // Only in Explore, and only for the core Prometheus datasource. Other plugins that reuse this editor,
+  // such as Amazon Managed Prometheus, would need the Assistant component in their own plugin.json.
+  // Elsewhere the Assistant app isn't looked up at all, so other editors don't load it.
+  const naturalLanguageOffered = app === CoreApp.Explore && datasource.type === 'prometheus';
+  const naturalLanguage = naturalLanguageOffered && naturalLanguageAvailable && naturalLanguageSelected;
+
   const onEditorModeChange = useCallback(
-    (newMetricEditorMode: QueryEditorMode) => {
+    (newMetricEditorMode: EditorView) => {
       reportInteraction('user_grafana_prometheus_editor_mode_clicked', {
         newEditor: newMetricEditorMode,
-        previousEditor: query.editorMode ?? '',
+        previousEditor: naturalLanguage ? NATURAL_LANGUAGE_MODE : (query.editorMode ?? ''),
         newQuery: !query.expr,
         app: app ?? '',
       });
+
+      if (newMetricEditorMode === NATURAL_LANGUAGE_MODE) {
+        setNaturalLanguageSelected(true);
+        return;
+      }
 
       if (newMetricEditorMode === QueryEditorMode.Builder) {
         const result = buildVisualQueryFromString(query.expr || '');
@@ -68,9 +93,10 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
           return;
         }
       }
+      setNaturalLanguageSelected(false);
       changeEditorMode(query, newMetricEditorMode, onChange);
     },
-    [onChange, query, app]
+    [onChange, query, app, naturalLanguage]
   );
 
   useEffect(() => {
@@ -83,6 +109,43 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     }
     onChange(query);
   };
+
+  // `naturalLanguage` is the prompt that produced `expr`. Once the user edits `expr` in Builder, Code or
+  // Kick start, the prompt no longer matches it, so drop it.
+  const onEditorChange = (next: PromQuery) =>
+    onChangeInternal(
+      next.naturalLanguage !== undefined && next.expr !== query.expr ? { ...next, naturalLanguage: undefined } : next
+    );
+
+  // The query stays a code-mode query, so it runs and opens in a Grafana without the mode.
+  const onNaturalLanguageChange = (update: NaturalLanguageQueryUpdate) => {
+    if (!naturalLanguage) {
+      return;
+    }
+    onChangeInternal({
+      ...query,
+      editorMode: QueryEditorMode.Code,
+      naturalLanguage: update.naturalLanguage,
+      ...(update.expr !== undefined && { expr: update.expr }),
+      ...(update.legendFormat !== undefined && { legendFormat: update.legendFormat }),
+    });
+  };
+  const onNaturalLanguageRunQuery = () => {
+    if (naturalLanguage) {
+      onRunQuery();
+    }
+  };
+  // The Assistant component stays mounted, hidden, after the user switches to Builder or Code, and can
+  // still call back, for example when a slow answer arrives, or with a callback from an earlier render.
+  // It gets stable callbacks that call the latest render's handlers, so a late call sees whether the mode
+  // is still on, builds on the current query, and reaches the current onChange and onRunQuery.
+  const naturalLanguageHandlers = useRef({ onChange: onNaturalLanguageChange, onRunQuery: onNaturalLanguageRunQuery });
+  naturalLanguageHandlers.current = { onChange: onNaturalLanguageChange, onRunQuery: onNaturalLanguageRunQuery };
+  const onNaturalLanguageChangeLatest = useCallback(
+    (update: NaturalLanguageQueryUpdate) => naturalLanguageHandlers.current.onChange(update),
+    []
+  );
+  const onNaturalLanguageRunQueryLatest = useCallback(() => naturalLanguageHandlers.current.onRunQuery(), []);
 
   const onShowExplainChange = (e: SyntheticEvent<HTMLInputElement>) => {
     setExplain(e.currentTarget.checked);
@@ -109,6 +172,7 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
         )}
         confirmText={t('grafana-prometheus.querybuilder.prom-query-editor-selector.confirmText-continue', 'Continue')}
         onConfirm={() => {
+          setNaturalLanguageSelected(false);
           changeEditorMode(query, QueryEditorMode.Builder, onChange);
           setParseModalOpen(false);
         }}
@@ -120,7 +184,7 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
         query={query}
         queries={queries}
         app={app}
-        onChange={onChange}
+        onChange={onEditorChange}
         onAddQuery={onAddQuery}
       />
       <EditorHeader>
@@ -133,7 +197,7 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
             app={app}
           />
         )}
-        {!query.expr && (
+        {!naturalLanguage && !query.expr && (
           <Button
             data-testid={selectors.components.QueryBuilder.queryPatterns}
             variant="secondary"
@@ -145,13 +209,16 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
             </Trans>
           </Button>
         )}
-        <div data-testid={selectors.components.DataSource.Prometheus.queryEditor.explain}>
-          <QueryHeaderSwitch
-            label={t('grafana-prometheus.querybuilder.prom-query-editor-selector.label-explain', 'Explain')}
-            value={explain}
-            onChange={onShowExplainChange}
-          />
-        </div>
+        {/* Explain annotates the builder and code editors; the natural language mode has neither. */}
+        {!naturalLanguage && (
+          <div data-testid={selectors.components.DataSource.Prometheus.queryEditor.explain}>
+            <QueryHeaderSwitch
+              label={t('grafana-prometheus.querybuilder.prom-query-editor-selector.label-explain', 'Explain')}
+              value={explain}
+              onChange={onShowExplainChange}
+            />
+          </div>
+        )}
         <FlexItem grow={1} />
         {app !== CoreApp.Explore && app !== CoreApp.Correlations && (
           <Button
@@ -165,19 +232,37 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
           </Button>
         )}
         <div data-testid={selectors.components.DataSource.Prometheus.queryEditor.editorToggle}>
-          <QueryEditorModeToggle mode={editorMode} onChange={onEditorModeChange} />
+          <QueryEditorModeToggle
+            mode={naturalLanguage ? NATURAL_LANGUAGE_MODE : editorMode}
+            onChange={onEditorModeChange}
+            naturalLanguage={naturalLanguageOffered && naturalLanguageAvailable}
+          />
         </div>
       </EditorHeader>
       <Space v={0.5} />
       <EditorRows>
-        {editorMode === QueryEditorMode.Code && (
-          <PromQueryCodeEditor {...props} query={query} showExplain={explain} onChange={onChangeInternal} />
+        {naturalLanguageOffered && (
+          // While off it renders nothing and only reports whether the mode is available; hiding the
+          // row rather than unmounting it keeps the component and its state.
+          <NaturalLanguageQueryMode
+            className={naturalLanguage ? styles.naturalLanguageRow : styles.hidden}
+            active={naturalLanguage}
+            onAvailabilityChange={onNaturalLanguageAvailabilityChange}
+            datasource={{ uid: datasource.uid, type: datasource.type, name: datasource.name }}
+            refId={query.refId}
+            naturalLanguage={query.naturalLanguage}
+            onChange={onNaturalLanguageChangeLatest}
+            onRunQuery={onNaturalLanguageRunQueryLatest}
+          />
         )}
-        {editorMode === QueryEditorMode.Builder && (
+        {!naturalLanguage && editorMode === QueryEditorMode.Code && (
+          <PromQueryCodeEditor {...props} query={query} showExplain={explain} onChange={onEditorChange} />
+        )}
+        {!naturalLanguage && editorMode === QueryEditorMode.Builder && (
           <PromQueryBuilderContainer
             query={query}
             datasource={props.datasource}
-            onChange={onChangeInternal}
+            onChange={onEditorChange}
             onRunQuery={props.onRunQuery}
             data={data}
             showExplain={explain}
@@ -190,3 +275,15 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
 });
 
 PromQueryEditorSelector.displayName = 'PromQueryEditorSelector';
+
+// The same treatment as the builder's rows, so the mode reads as a peer of Options below it.
+const getStyles = (theme: GrafanaTheme2) => ({
+  naturalLanguageRow: css({
+    padding: theme.spacing(1),
+    backgroundColor: theme.colors.background.secondary,
+    borderRadius: theme.shape.radius.default,
+  }),
+  hidden: css({
+    display: 'none',
+  }),
+});
