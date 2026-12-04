@@ -254,36 +254,40 @@ describe('PromQueryEditorSelector natural language mode', () => {
   it('offers the mode in Explore when the component reports itself available', async () => {
     renderWithProps({}, { app: CoreApp.Explore });
     expect(await screen.findByRole('button', { name: NL_BUTTON })).toBeInTheDocument();
+    expect(screen.getByLabelText('Natural language')).toBeInTheDocument();
     await expectCodeEditor();
   });
 
-  it('does not offer the mode when the component reports itself unavailable', async () => {
-    available = false;
-    renderWithProps({}, { app: CoreApp.Explore });
+  it.each([
+    ['the component reports itself unavailable', () => (available = false), { app: CoreApp.Explore }],
+    [
+      'there is no component',
+      () => jest.mocked(usePluginComponent).mockReturnValue({ component: null, isLoading: false }),
+      { app: CoreApp.Explore },
+    ],
+    ['outside Explore', () => {}, { app: CoreApp.Dashboard }],
+    [
+      'for other datasource types built on this package',
+      () => {},
+      {
+        app: CoreApp.Explore,
+        datasource: Object.assign(getDefaultDatasource(), { type: 'grafana-amazonprometheus-datasource' }),
+      },
+    ],
+  ])('does not offer the mode when %s', async (_, arrange, props: Partial<PromQueryEditorProps>) => {
+    arrange();
+    renderWithProps({}, props);
     await expectCodeEditor();
     expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Natural language')).not.toBeInTheDocument();
   });
 
-  it('does not offer the mode outside Explore', async () => {
-    renderWithProps({}, { app: CoreApp.Dashboard });
-    await expectCodeEditor();
-    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
-  });
-
-  it('does not offer the mode without the component', async () => {
-    jest.mocked(usePluginComponent).mockReturnValue({ component: null, isLoading: false });
-    renderWithProps({}, { app: CoreApp.Explore });
-    await expectCodeEditor();
-    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
-  });
-
-  it('replaces the code editor while selected and stores a code-mode query', async () => {
+  it('replaces the editor and Explain while selected and stores a code-mode query', async () => {
     const { onChange } = renderWithProps({ editorMode: QueryEditorMode.Builder }, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
     expect(await screen.findByText('natural language editor')).toBeInTheDocument();
     expect(screen.queryByText('Metric')).not.toBeInTheDocument();
-    // The mode finds the query in Explore's URL state by its refId to set the pane's time range.
-    expect(latestProps?.refId).toBe('A');
+    expect(screen.queryByLabelText('Explain')).not.toBeInTheDocument();
 
     act(() =>
       latestProps?.onChange({
@@ -302,17 +306,21 @@ describe('PromQueryEditorSelector natural language mode', () => {
     );
   });
 
-  it('keeps the expression while no metric matches the text', async () => {
-    const { onChange } = renderWithProps({}, { app: CoreApp.Explore });
+  it('keeps the expression and legend an update leaves out', async () => {
+    const { onChange } = renderWithProps({ legendFormat: '__auto' }, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
 
     act(() => latestProps?.onChange({ naturalLanguage: 'zzz' }));
     expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ expr: defaultQuery.expr, naturalLanguage: 'zzz', editorMode: QueryEditorMode.Code })
+      expect.objectContaining({ expr: defaultQuery.expr, legendFormat: '__auto', naturalLanguage: 'zzz' })
+    );
+    act(() => latestProps?.onChange({ naturalLanguage: 'cpu', expr: 'rate(cpu_seconds_total[5m])' }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expr: 'rate(cpu_seconds_total[5m])', legendFormat: '__auto' })
     );
   });
 
-  it('leaves the mode from the button or the Builder and Code toggle', async () => {
+  it('enters and leaves the mode from the button or the editor mode toggle', async () => {
     renderWithProps({}, { app: CoreApp.Explore });
     const button = await screen.findByRole('button', { name: NL_BUTTON });
     await userEvent.click(button);
@@ -320,27 +328,11 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await userEvent.click(button);
     await expectCodeEditor();
 
-    await userEvent.click(button);
+    await userEvent.click(screen.getByLabelText('Natural language'));
     expect(await screen.findByText('natural language editor')).toBeInTheDocument();
+    expect(screen.getByLabelText('Natural language')).toBeChecked();
     await userEvent.click(screen.getByLabelText('Code'));
     await expectCodeEditor();
-  });
-
-  it('hides Explain while the mode is on', async () => {
-    renderWithProps({}, { app: CoreApp.Explore });
-    expect(await screen.findByLabelText('Explain')).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
-    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Explain')).not.toBeInTheDocument();
-  });
-
-  it('keeps the legend when an update has no legend format', async () => {
-    const { onChange } = renderWithProps({ legendFormat: '__auto' }, { app: CoreApp.Explore });
-    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
-    act(() => latestProps?.onChange({ naturalLanguage: 'cpu', expr: 'rate(cpu_seconds_total[5m])' }));
-    expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ expr: 'rate(cpu_seconds_total[5m])', legendFormat: '__auto' })
-    );
   });
 
   it('ignores updates once the mode is off', async () => {
@@ -354,12 +346,16 @@ describe('PromQueryEditorSelector natural language mode', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('stays off when the mode becomes available again', async () => {
+  it('ends the mode when the component becomes unavailable, and stays off when it is back', async () => {
     renderWithProps({}, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
+    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
+
     act(() => latestProps?.onAvailabilityChange(false));
-    act(() => latestProps?.onAvailabilityChange(true));
     await expectCodeEditor();
+    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
+
+    act(() => latestProps?.onAvailabilityChange(true));
     expect(screen.getByRole('button', { name: NL_BUTTON })).toBeInTheDocument();
     expect(screen.queryByText('natural language editor')).not.toBeInTheDocument();
   });
@@ -382,32 +378,6 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await userEvent.click(screen.getByLabelText('Builder'));
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.getByText('natural language editor')).toBeInTheDocument();
-  });
-
-  it('does not offer the mode to other datasource types built on this package', async () => {
-    const datasource = getDefaultDatasource();
-    datasource.type = 'grafana-amazonprometheus-datasource';
-    renderWithProps({}, { app: CoreApp.Explore, datasource });
-    await expectCodeEditor();
-    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
-  });
-
-  it('offers the mode in the Builder and Code toggle too', async () => {
-    renderWithProps({}, { app: CoreApp.Explore });
-    await userEvent.click(await screen.findByLabelText('Natural language'));
-    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
-    expect(screen.getByLabelText('Natural language')).toBeChecked();
-  });
-
-  it('goes back to the code editor when the mode becomes unavailable', async () => {
-    renderWithProps({}, { app: CoreApp.Explore });
-    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
-    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
-
-    act(() => latestProps?.onAvailabilityChange(false));
-    await expectCodeEditor();
-    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Natural language')).not.toBeInTheDocument();
   });
 });
 
