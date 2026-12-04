@@ -1,13 +1,12 @@
 /**
- * The Grafana Assistant app exposes this component. The editor offers the natural language mode
- * only while it is installed and reports itself available, so without it nothing changes.
+ * This component is exposed by the grafana-assistant-app plugin. If that component is not available, the
+ * components won't be visible (but the rest of the explore page will still work)
  */
 export const NATURAL_LANGUAGE_QUERY_COMPONENT_ID = 'grafana-assistant-app/natural-language-query/v1';
 
-/** The mode exists only in the editor. Queries keep `editorMode: 'code'`, so they open anywhere. */
 export const NATURAL_LANGUAGE_MODE = 'natural-language';
 
-/** What the mode writes into the query. `expr` and `legendFormat` are left out until a metric matches. */
+/** A change from the Assistant component. Fields it leaves out keep their current value in the query. */
 export interface NaturalLanguageQueryUpdate {
   naturalLanguage: string;
   expr?: string;

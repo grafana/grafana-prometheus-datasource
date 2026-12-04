@@ -55,7 +55,8 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
   );
   const [naturalLanguageAvailable, setNaturalLanguageAvailable] = useState(false);
   const [naturalLanguageSelected, setNaturalLanguageSelected] = useState(false);
-  // Losing availability ends the mode, so it doesn't come back on by itself if availability returns.
+  // If the Assistant app stops offering the mode, drop back to Builder or Code, and don't reopen the
+  // mode by itself if the app offers it again later.
   const onNaturalLanguageAvailabilityChange = useCallback((available: boolean) => {
     setNaturalLanguageAvailable(available);
     if (!available) {
@@ -71,14 +72,14 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     config.featureToggles.queryWithAssistant &&
     (app === CoreApp.Explore || app === CoreApp.Dashboard || app === CoreApp.PanelEditor);
 
-  // Explore only for now, and only for this plugin's own datasources: other plugins built on this
-  // package haven't declared the component in their plugin.json. The component reports whether it
-  // is available, so a missing app or a disabled flag hides it.
+  // Only in Explore, and only for the core Prometheus datasource. Other plugins that reuse this editor,
+  // such as Amazon Managed Prometheus, would need the Assistant component in their own plugin.json.
   const naturalLanguageOffered =
     Boolean(NaturalLanguageQuery) && app === CoreApp.Explore && datasource.type === 'prometheus';
   const naturalLanguage = naturalLanguageOffered && naturalLanguageAvailable && naturalLanguageSelected;
-  // The component stays mounted while the mode is off; an update it sends then, such as a late model
-  // answer, must not replace the query the user is editing in Builder or Code.
+  // The Assistant component stays mounted, hidden, after the user switches to Builder or Code, and can
+  // still call back, for example when a slow answer arrives. The ref lets those callbacks see that the
+  // mode is off, so they don't overwrite the query the user is now editing.
   const naturalLanguageActive = useRef(naturalLanguage);
   naturalLanguageActive.current = naturalLanguage;
 
@@ -121,7 +122,8 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     onChange(query);
   };
 
-  // Text the mode built `expr` from stops describing it once another editor changes `expr`.
+  // `naturalLanguage` is the prompt that produced `expr`. Once the user edits `expr` in Builder, Code or
+  // Kick start, the prompt no longer matches it, so drop it.
   const onEditorChange = (next: PromQuery) =>
     onChangeInternal(
       next.naturalLanguage !== undefined && next.expr !== query.expr ? { ...next, naturalLanguage: undefined } : next
