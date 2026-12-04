@@ -27,6 +27,12 @@ jest.mock('../../components/monaco-query-field/MonacoQueryFieldWrapper', () => {
   };
 });
 
+let naturalLanguageFlag = false;
+jest.mock('../../featureFlags', () => ({
+  ...jest.requireActual('../../featureFlags'),
+  useBooleanFlag: () => naturalLanguageFlag,
+}));
+
 jest.mock('@grafana/runtime', () => {
   return {
     ...jest.requireActual('@grafana/runtime'),
@@ -240,12 +246,14 @@ describe('PromQueryEditorSelector natural language mode', () => {
   beforeEach(() => {
     latestProps = undefined;
     available = true;
+    naturalLanguageFlag = true;
     jest
       .mocked(usePluginComponent<NaturalLanguageQueryProps>)
       .mockReturnValue({ component: NaturalLanguageQueryStub, isLoading: false });
   });
 
   afterEach(() => {
+    naturalLanguageFlag = false;
     jest.mocked(usePluginComponent).mockReturnValue({ component: null, isLoading: false });
   });
 
@@ -260,6 +268,14 @@ describe('PromQueryEditorSelector natural language mode', () => {
     renderWithProps({}, { app: CoreApp.Explore });
     await expectCodeEditor();
     expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
+  });
+
+  it('does not offer the mode while its flag is off', async () => {
+    naturalLanguageFlag = false;
+    renderWithProps({}, { app: CoreApp.Explore });
+    await expectCodeEditor();
+    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Natural language')).not.toBeInTheDocument();
   });
 
   it('does not offer the mode outside Explore', async () => {
