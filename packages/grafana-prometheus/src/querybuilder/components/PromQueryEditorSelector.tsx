@@ -4,12 +4,12 @@ import { isEqual } from 'lodash';
 import { memo, type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { QueryWithAssistantButton } from '@grafana/assistant';
-import { CoreApp, FeatureState, type GrafanaTheme2, LoadingState } from '@grafana/data';
+import { CoreApp, type GrafanaTheme2, LoadingState } from '@grafana/data';
 import { selectors } from '@grafana/e2e-selectors';
 import { t, Trans } from '@grafana/i18n';
 import { EditorHeader, EditorRows, FlexItem } from '@grafana/plugin-ui';
 import { config, reportInteraction, usePluginComponent } from '@grafana/runtime';
-import { Button, ConfirmModal, FeatureBadge, Space, Stack, useStyles2 } from '@grafana/ui';
+import { Button, ConfirmModal, Icon, Space, useStyles2 } from '@grafana/ui';
 
 import { type PromQueryEditorProps } from '../../components/types';
 import { type PromQuery } from '../../types';
@@ -210,22 +210,21 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
           />
         )}
         {naturalLanguageOffered && naturalLanguageAvailable && (
-          // The header stays the same while the mode is on, so one badge marks it before and during use.
-          <Stack gap={0.5} alignItems="center">
-            <Button
-              variant="secondary"
-              size="sm"
-              icon="ai-sparkle"
-              fill={naturalLanguage ? 'solid' : 'outline'}
-              aria-pressed={naturalLanguage}
-              onClick={onNaturalLanguageToggle}
-            >
-              <Trans i18nKey="grafana-prometheus.querybuilder.prom-query-editor-selector.use-natural-language">
-                Use natural language
-              </Trans>
-            </Button>
-            <FeatureBadge featureState={FeatureState.experimental} tooltip={naturalLanguageExperimentalTooltip()} />
-          </Stack>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="ai-sparkle"
+            fill={naturalLanguage ? 'solid' : 'outline'}
+            aria-pressed={naturalLanguage}
+            onClick={onNaturalLanguageToggle}
+            tooltip={naturalLanguageExperimentalTooltip()}
+          >
+            <Trans i18nKey="grafana-prometheus.querybuilder.prom-query-editor-selector.use-natural-language">
+              Use natural language
+            </Trans>
+            {/* The labs icon marks the mode experimental, as on the toggle option. */}
+            <Icon name="flask" className={styles.experimentalIcon} />
+          </Button>
         )}
         {!naturalLanguage && !query.expr && (
           <Button
@@ -316,5 +315,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
   }),
   hidden: css({
     display: 'none',
+  }),
+  experimentalIcon: css({
+    marginLeft: theme.spacing(1),
   }),
 });
