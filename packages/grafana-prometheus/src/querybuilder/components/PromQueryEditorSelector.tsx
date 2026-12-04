@@ -202,13 +202,16 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
             </Trans>
           </Button>
         )}
-        <div data-testid={selectors.components.DataSource.Prometheus.queryEditor.explain}>
-          <QueryHeaderSwitch
-            label={t('grafana-prometheus.querybuilder.prom-query-editor-selector.label-explain', 'Explain')}
-            value={explain}
-            onChange={onShowExplainChange}
-          />
-        </div>
+        {/* Explain annotates the builder and code editors; the natural language mode has neither. */}
+        {!naturalLanguage && (
+          <div data-testid={selectors.components.DataSource.Prometheus.queryEditor.explain}>
+            <QueryHeaderSwitch
+              label={t('grafana-prometheus.querybuilder.prom-query-editor-selector.label-explain', 'Explain')}
+              value={explain}
+              onChange={onShowExplainChange}
+            />
+          </div>
+        )}
         <FlexItem grow={1} />
         {app !== CoreApp.Explore && app !== CoreApp.Correlations && (
           <Button

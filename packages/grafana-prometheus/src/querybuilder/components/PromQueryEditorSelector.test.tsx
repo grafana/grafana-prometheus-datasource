@@ -324,6 +324,14 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await expectCodeEditor();
   });
 
+  it('hides Explain while the mode is on', async () => {
+    renderWithProps({}, { app: CoreApp.Explore });
+    expect(await screen.findByLabelText('Explain')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
+    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Explain')).not.toBeInTheDocument();
+  });
+
   it('offers the mode in the Builder and Code toggle too', async () => {
     renderWithProps({}, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByLabelText('Natural language'));
