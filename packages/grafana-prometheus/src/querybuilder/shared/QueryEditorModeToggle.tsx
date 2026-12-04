@@ -18,28 +18,35 @@ interface Props {
 }
 
 // Grafana draws icons as inline SVG, so the flask's paths can take an SVG gradient defined beside it.
-// The option draws its own flask because RadioButtonGroup can't style one option's icon.
-function NaturalLanguageOptionIcon() {
+// The option draws its own flask and text: RadioButtonGroup can't style one option's icon, and a
+// string label would add a native title on top of the option's tooltip.
+function NaturalLanguageOption() {
   const styles = useStyles2(getStyles);
   const gradientId = `natural-language-ai-gradient-${useId().replace(/:/g, '')}`;
   return (
-    <span className={styles.icon} aria-hidden>
-      <svg width={0} height={0} className={styles.gradientDefs}>
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0" stopColor={AI_GRADIENT_FROM} />
-            <stop offset="1" stopColor={AI_GRADIENT_TO} />
-          </linearGradient>
-        </defs>
-      </svg>
-      <Icon name="flask" className={css({ '& path': { fill: `url(#${gradientId})` } })} />
-    </span>
+    <>
+      <span className={styles.icon} aria-hidden>
+        <svg width={0} height={0} className={styles.gradientDefs}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stopColor={AI_GRADIENT_FROM} />
+              <stop offset="1" stopColor={AI_GRADIENT_TO} />
+            </linearGradient>
+          </defs>
+        </svg>
+        <Icon name="flask" className={css({ '& path': { fill: `url(#${gradientId})` } })} />
+      </span>
+      {t(
+        'grafana-prometheus.querybuilder.query-editor-mode-toggle.editor-modes.label-natural-language',
+        'Natural language'
+      )}
+    </>
   );
 }
 
 export function QueryEditorModeToggle({ mode, onChange, naturalLanguage }: Props) {
   const editorModes: Array<{
-    label: string;
+    label?: string;
     value: EditorView;
     description?: string;
     component?: () => JSX.Element;
@@ -55,15 +62,11 @@ export function QueryEditorModeToggle({ mode, onChange, naturalLanguage }: Props
   ];
   if (naturalLanguage) {
     editorModes.push({
-      label: t(
-        'grafana-prometheus.querybuilder.query-editor-mode-toggle.editor-modes.label-natural-language',
-        'Natural language'
-      ),
       value: NATURAL_LANGUAGE_MODE,
       // A labs icon in the Assistant's AI colours marks it experimental and AI-built; the tooltip
       // shows on hover and keyboard focus.
       description: naturalLanguageExperimentalTooltip(),
-      component: NaturalLanguageOptionIcon,
+      component: NaturalLanguageOption,
     });
   }
   return (

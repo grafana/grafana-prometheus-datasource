@@ -9,7 +9,7 @@ import { selectors } from '@grafana/e2e-selectors';
 import { t, Trans } from '@grafana/i18n';
 import { EditorHeader, EditorRows, FlexItem } from '@grafana/plugin-ui';
 import { config, reportInteraction, usePluginComponent } from '@grafana/runtime';
-import { Button, ConfirmModal, Icon, Space, useStyles2 } from '@grafana/ui';
+import { Button, ConfirmModal, Space, useStyles2 } from '@grafana/ui';
 
 import { type PromQueryEditorProps } from '../../components/types';
 import { type PromQuery } from '../../types';
@@ -19,7 +19,6 @@ import { buildVisualQueryFromString } from '../parsing';
 import {
   NATURAL_LANGUAGE_MODE,
   NATURAL_LANGUAGE_QUERY_COMPONENT_ID,
-  naturalLanguageExperimentalTooltip,
   type NaturalLanguageQueryProps,
   type NaturalLanguageQueryUpdate,
 } from '../shared/naturalLanguage';
@@ -149,16 +148,6 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     }
   };
 
-  const onNaturalLanguageToggle = () => {
-    reportInteraction('user_grafana_prometheus_editor_mode_clicked', {
-      newEditor: naturalLanguage ? (query.editorMode ?? '') : NATURAL_LANGUAGE_MODE,
-      previousEditor: naturalLanguage ? NATURAL_LANGUAGE_MODE : (query.editorMode ?? ''),
-      newQuery: !query.expr,
-      app: app ?? '',
-    });
-    setNaturalLanguageSelected(!naturalLanguage);
-  };
-
   const onShowExplainChange = (e: SyntheticEvent<HTMLInputElement>) => {
     setExplain(e.currentTarget.checked);
   };
@@ -208,23 +197,6 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
             datasourceApi={null}
             app={app}
           />
-        )}
-        {naturalLanguageOffered && naturalLanguageAvailable && (
-          <Button
-            variant="secondary"
-            size="sm"
-            icon="ai-sparkle"
-            fill={naturalLanguage ? 'solid' : 'outline'}
-            aria-pressed={naturalLanguage}
-            onClick={onNaturalLanguageToggle}
-            tooltip={naturalLanguageExperimentalTooltip()}
-          >
-            <Trans i18nKey="grafana-prometheus.querybuilder.prom-query-editor-selector.use-natural-language">
-              Use natural language
-            </Trans>
-            {/* The labs icon marks the mode experimental, as on the toggle option. */}
-            <Icon name="flask" className={styles.experimentalIcon} />
-          </Button>
         )}
         {!naturalLanguage && !query.expr && (
           <Button
@@ -315,8 +287,5 @@ const getStyles = (theme: GrafanaTheme2) => ({
   }),
   hidden: css({
     display: 'none',
-  }),
-  experimentalIcon: css({
-    marginLeft: theme.spacing(1),
   }),
 });

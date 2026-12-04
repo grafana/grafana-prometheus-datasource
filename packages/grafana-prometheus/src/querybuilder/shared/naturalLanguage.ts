@@ -8,12 +8,9 @@ export const NATURAL_LANGUAGE_QUERY_COMPONENT_ID = 'grafana-assistant-app/natura
 
 export const NATURAL_LANGUAGE_MODE = 'natural-language';
 
-/** Shown on hover of the mode's button and its toggle option, which both carry a labs icon. */
+/** Shown on hover and keyboard focus of the mode's toggle option. */
 export const naturalLanguageExperimentalTooltip = () =>
-  t(
-    'grafana-prometheus.querybuilder.natural-language.experimental-tooltip',
-    'This feature is experimental. The query it builds may not match what you meant, so check it before relying on it.'
-  );
+  t('grafana-prometheus.querybuilder.natural-language.experimental-tooltip', 'This feature is experimental');
 
 /** A change from the Assistant component. Fields it leaves out keep their current value in the query. */
 export interface NaturalLanguageQueryUpdate {

@@ -402,7 +402,7 @@
         "title-metrics-explorer": "Metrics explorer"
       },
       "natural-language": {
-        "experimental-tooltip": "This feature is experimental. The query it builds may not match what you meant, so check it before relying on it."
+        "experimental-tooltip": "This feature is experimental"
       },
       "nested-query": {
         "label": {
@@ -468,8 +468,7 @@
         "kick-start-your-query": "Kick start your query",
         "label-explain": "Explain",
         "run-queries": "Run queries",
-        "title-parsing-error-switch-builder": "Parsing error: Switch to the builder mode?",
-        "use-natural-language": "Use natural language"
+        "title-parsing-error-switch-builder": "Parsing error: Switch to the builder mode?"
       },
       "prom-query-legend-editor": {
         "aria-label-legend": "Legend combobox",
