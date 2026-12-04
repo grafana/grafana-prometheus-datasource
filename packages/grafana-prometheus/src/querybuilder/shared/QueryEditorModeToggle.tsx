@@ -1,9 +1,9 @@
 // Core Grafana history https://github.com/grafana/grafana/blob/v11.0.0-preview/public/app/plugins/datasource/prometheus/querybuilder/shared/QueryEditorModeToggle.tsx
 import { css } from '@emotion/css';
+import { useId } from 'react';
 
-import { type GrafanaTheme2 } from '@grafana/data';
 import { t } from '@grafana/i18n';
-import { type IconName, RadioButtonGroup, useStyles2 } from '@grafana/ui';
+import { Icon, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 
 import { NATURAL_LANGUAGE_MODE, naturalLanguageExperimentalTooltip } from './naturalLanguage';
 import { QueryEditorMode } from './types';
@@ -17,19 +17,30 @@ interface Props {
   naturalLanguage?: boolean;
 }
 
-// Rendered inside the option's label, so the toggle's styles can find that label with `:has()`.
-// RadioButtonGroup takes no class name per option.
-const NATURAL_LANGUAGE_OPTION_ATTRIBUTE = 'data-natural-language-option';
-function NaturalLanguageOptionMarker() {
-  return <span {...{ [NATURAL_LANGUAGE_OPTION_ATTRIBUTE]: '' }} hidden />;
+// Grafana draws icons as inline SVG, so the flask's paths can take an SVG gradient defined beside it.
+// The option draws its own flask because RadioButtonGroup can't style one option's icon.
+function NaturalLanguageOptionIcon() {
+  const styles = useStyles2(getStyles);
+  const gradientId = `natural-language-ai-gradient-${useId().replace(/:/g, '')}`;
+  return (
+    <span className={styles.icon} aria-hidden>
+      <svg width={0} height={0} className={styles.gradientDefs}>
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor={AI_GRADIENT_FROM} />
+            <stop offset="1" stopColor={AI_GRADIENT_TO} />
+          </linearGradient>
+        </defs>
+      </svg>
+      <Icon name="flask" className={css({ '& path': { fill: `url(#${gradientId})` } })} />
+    </span>
+  );
 }
 
 export function QueryEditorModeToggle({ mode, onChange, naturalLanguage }: Props) {
-  const styles = useStyles2(getStyles);
   const editorModes: Array<{
     label: string;
     value: EditorView;
-    icon?: IconName;
     description?: string;
     component?: () => JSX.Element;
   }> = [
@@ -49,41 +60,32 @@ export function QueryEditorModeToggle({ mode, onChange, naturalLanguage }: Props
         'Natural language'
       ),
       value: NATURAL_LANGUAGE_MODE,
-      // A labs icon marks it experimental where it's picked; the tooltip shows on hover and keyboard focus.
-      icon: 'flask',
+      // A labs icon in the Assistant's AI colours marks it experimental and AI-built; the tooltip
+      // shows on hover and keyboard focus.
       description: naturalLanguageExperimentalTooltip(),
-      component: NaturalLanguageOptionMarker,
+      component: NaturalLanguageOptionIcon,
     });
   }
   return (
-    <div data-testid={'QueryEditorModeToggle'} className={styles.toggle}>
+    <div data-testid={'QueryEditorModeToggle'}>
       <RadioButtonGroup options={editorModes} size="sm" value={mode} onChange={onChange} />
     </div>
   );
 }
 
-// The Assistant's AI gradient, as on "Query with Assistant", marks the option that uses AI. Grafana's
-// `gradients.ai` token is newer than some hosts this plugin supports, so the same gradient is the fallback.
-const AI_GRADIENT_FALLBACK = 'linear-gradient(90deg, rgb(168, 85, 247), rgb(249, 115, 22))';
+// The Assistant's AI gradient, as on "Query with Assistant". SVG stops can't take Grafana's CSS
+// `gradients.ai` token, so its two colours are spelled out.
+const AI_GRADIENT_FROM = 'rgb(168, 85, 247)';
+const AI_GRADIENT_TO = 'rgb(249, 115, 22)';
 
-const getStyles = (theme: GrafanaTheme2) => {
-  const gradients: Record<string, string | undefined> = theme.colors.gradients;
-  return {
-    toggle: css({
-      [`label:has([${NATURAL_LANGUAGE_OPTION_ATTRIBUTE}])`]: {
-        position: 'relative',
-        // A masked ring, so the label keeps its own selected and hover backgrounds.
-        '&::before': {
-          content: '""',
-          position: 'absolute',
-          inset: 0,
-          padding: 1,
-          borderRadius: 'inherit',
-          background: gradients.ai ?? AI_GRADIENT_FALLBACK,
-          mask: 'linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)',
-          pointerEvents: 'none',
-        },
-      },
-    }),
-  };
-};
+const getStyles = () => ({
+  // Before the label text, spaced as RadioButtonGroup spaces its own icons.
+  icon: css({
+    order: -1,
+    display: 'inline-flex',
+    marginRight: '6px',
+  }),
+  gradientDefs: css({
+    position: 'absolute',
+  }),
+});
