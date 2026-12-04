@@ -19,9 +19,11 @@ import { EXPLAIN_LABEL_FILTER_CONTENT } from './PromQueryBuilderExplained';
 import { PromQueryEditorSelector } from './PromQueryEditorSelector';
 
 // We need to mock this because it seems jest has problem importing monaco in tests
+let mockCodeFieldOnChange: ((value: string) => void) | undefined;
 jest.mock('../../components/monaco-query-field/MonacoQueryFieldWrapper', () => {
   return {
-    MonacoQueryFieldWrapper: () => {
+    MonacoQueryFieldWrapper: (props: { onChange: (value: string) => void }) => {
+      mockCodeFieldOnChange = props.onChange;
       return 'MonacoQueryFieldWrapper';
     },
   };
@@ -330,6 +332,64 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
     expect(await screen.findByText('natural language editor')).toBeInTheDocument();
     expect(screen.queryByLabelText('Explain')).not.toBeInTheDocument();
+  });
+
+  it('keeps the legend when an update has no legend format', async () => {
+    const { onChange } = renderWithProps({ legendFormat: '__auto' }, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
+    act(() => latestProps?.onChange({ naturalLanguage: 'cpu', expr: 'rate(cpu_seconds_total[5m])' }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expr: 'rate(cpu_seconds_total[5m])', legendFormat: '__auto' })
+    );
+  });
+
+  it('ignores updates once the mode is off', async () => {
+    const { onChange } = renderWithProps({}, { app: CoreApp.Explore });
+    const button = await screen.findByRole('button', { name: NL_BUTTON });
+    await userEvent.click(button);
+    await userEvent.click(button);
+    await expectCodeEditor();
+    onChange.mockClear();
+    act(() => latestProps?.onChange({ naturalLanguage: 'late', expr: 'up' }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('stays off when the mode becomes available again', async () => {
+    renderWithProps({}, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
+    act(() => latestProps?.onAvailabilityChange(false));
+    act(() => latestProps?.onAvailabilityChange(true));
+    await expectCodeEditor();
+    expect(screen.getByRole('button', { name: NL_BUTTON })).toBeInTheDocument();
+    expect(screen.queryByText('natural language editor')).not.toBeInTheDocument();
+  });
+
+  it('forgets the text when another editor changes the expression', async () => {
+    const { onChange } = renderWithProps(
+      { editorMode: QueryEditorMode.Code, naturalLanguage: 'requests by code', expr: 'up' },
+      { app: CoreApp.Explore }
+    );
+    await expectCodeEditor();
+    act(() => mockCodeFieldOnChange?.('rate(up[5m])'));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expr: 'rate(up[5m])', naturalLanguage: undefined })
+    );
+  });
+
+  it('stays in the mode when switching to Builder is cancelled', async () => {
+    renderWithProps({ editorMode: QueryEditorMode.Code, expr: 'rate(' }, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
+    await userEvent.click(screen.getByLabelText('Builder'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('natural language editor')).toBeInTheDocument();
+  });
+
+  it('does not offer the mode to other datasource types built on this package', async () => {
+    const datasource = getDefaultDatasource();
+    datasource.type = 'grafana-amazonprometheus-datasource';
+    renderWithProps({}, { app: CoreApp.Explore, datasource });
+    await expectCodeEditor();
+    expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
   });
 
   it('offers the mode in the Builder and Code toggle too', async () => {
