@@ -21,7 +21,7 @@ export interface PromQuery extends GenPromQuery, DataQuery {
   interval?: string;
   fromExploreMetrics?: boolean;
   /**
-   * The request the natural language mode built `expr` from. Only that mode reads it.
+   * Only used by natural-language mode. It is the text input that `expr` is built from
    */
   naturalLanguage?: string;
 }
