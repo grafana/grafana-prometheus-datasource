@@ -244,6 +244,7 @@ describe('PromQueryEditorSelector natural language mode', () => {
     available = true;
     jest
       .mocked(usePluginComponent<NaturalLanguageQueryProps>)
+      .mockClear()
       .mockReturnValue({ component: NaturalLanguageQueryStub, isLoading: false });
   });
 
@@ -265,6 +266,11 @@ describe('PromQueryEditorSelector natural language mode', () => {
       () => jest.mocked(usePluginComponent).mockReturnValue({ component: null, isLoading: false }),
       { app: CoreApp.Explore },
     ],
+    [
+      'the Assistant app is still loading',
+      () => jest.mocked(usePluginComponent).mockReturnValue({ component: null, isLoading: true }),
+      { app: CoreApp.Explore },
+    ],
     ['outside Explore', () => {}, { app: CoreApp.Dashboard }],
     [
       'for other datasource types built on this package',
@@ -274,9 +280,61 @@ describe('PromQueryEditorSelector natural language mode', () => {
         datasource: Object.assign(getDefaultDatasource(), { type: 'grafana-amazonprometheus-datasource' }),
       },
     ],
-  ])('does not offer the mode when %s', async (_, arrange, props: Partial<PromQueryEditorProps>) => {
-    arrange();
+  ])(
+    'does not offer the mode, and shows the editor, when %s',
+    async (_, arrange, props: Partial<PromQueryEditorProps>) => {
+      arrange();
+      renderWithProps({}, props);
+      await expectCodeEditor();
+      expect(screen.queryByLabelText(NL_OPTION)).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    ['outside Explore', { app: CoreApp.Dashboard }],
+    [
+      'for other datasource types built on this package',
+      {
+        app: CoreApp.Explore,
+        datasource: Object.assign(getDefaultDatasource(), { type: 'grafana-amazonprometheus-datasource' }),
+      },
+    ],
+  ])('does not look up the Assistant app %s', async (_, props: Partial<PromQueryEditorProps>) => {
     renderWithProps({}, props);
+    await expectCodeEditor();
+    expect(usePluginComponent).not.toHaveBeenCalled();
+  });
+
+  it('builds on the latest query when the component calls back from an earlier render', async () => {
+    const { onChange, rerender } = renderWithProps({}, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByLabelText(NL_OPTION));
+    const earlierOnChange = latestProps?.onChange;
+
+    rerender(
+      <PromQueryEditorSelector
+        {...defaultProps}
+        app={CoreApp.Explore}
+        query={{ ...defaultQuery, legendFormat: '{{job}}' }}
+        onChange={onChange}
+      />
+    );
+    act(() => earlierOnChange?.({ naturalLanguage: 'cpu', expr: 'rate(cpu_seconds_total[5m])' }));
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expr: 'rate(cpu_seconds_total[5m])', legendFormat: '{{job}}' })
+    );
+  });
+
+  it('ends the mode when the component goes away', async () => {
+    const { onChange, rerender } = renderWithProps({}, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByLabelText(NL_OPTION));
+    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
+
+    jest.mocked(usePluginComponent).mockReturnValue({ component: null, isLoading: false });
+    rerender(
+      <PromQueryEditorSelector {...defaultProps} app={CoreApp.Explore} query={defaultQuery} onChange={onChange} />
+    );
+
     await expectCodeEditor();
     expect(screen.queryByLabelText(NL_OPTION)).not.toBeInTheDocument();
   });
