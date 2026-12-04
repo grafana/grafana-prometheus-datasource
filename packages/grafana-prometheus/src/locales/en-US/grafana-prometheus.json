@@ -465,7 +465,8 @@
         "kick-start-your-query": "Kick start your query",
         "label-explain": "Explain",
         "run-queries": "Run queries",
-        "title-parsing-error-switch-builder": "Parsing error: Switch to the builder mode?"
+        "title-parsing-error-switch-builder": "Parsing error: Switch to the builder mode?",
+        "use-natural-language": "Use natural language to explore"
       },
       "prom-query-legend-editor": {
         "aria-label-legend": "Legend combobox",

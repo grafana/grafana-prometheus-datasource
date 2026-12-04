@@ -20,6 +20,10 @@ export interface PromQuery extends GenPromQuery, DataQuery {
   hinting?: boolean;
   interval?: string;
   fromExploreMetrics?: boolean;
+  /**
+   * The request the natural language mode built `expr` from. Only that mode reads it.
+   */
+  naturalLanguage?: string;
 }
 
 export enum PrometheusCacheLevel {

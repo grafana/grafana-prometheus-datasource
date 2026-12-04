@@ -5,7 +5,7 @@ import { RadioButtonGroup } from '@grafana/ui';
 import { QueryEditorMode } from './types';
 
 interface Props {
-  mode: QueryEditorMode;
+  mode: QueryEditorMode | undefined;
   onChange: (mode: QueryEditorMode) => void;
 }
 
