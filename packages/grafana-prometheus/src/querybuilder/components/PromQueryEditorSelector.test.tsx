@@ -226,7 +226,7 @@ describe('PromQueryEditorSelector', () => {
 });
 
 describe('PromQueryEditorSelector natural language mode', () => {
-  const NL_BUTTON = 'Use natural language to explore';
+  const NL_BUTTON = 'Use natural language';
   let latestProps: NaturalLanguageQueryProps | undefined;
   let available = true;
 
@@ -324,6 +324,13 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await expectCodeEditor();
   });
 
+  it('offers the mode in the Builder and Code toggle too', async () => {
+    renderWithProps({}, { app: CoreApp.Explore });
+    await userEvent.click(await screen.findByLabelText('Natural language'));
+    expect(await screen.findByText('natural language editor')).toBeInTheDocument();
+    expect(screen.getByLabelText('Natural language')).toBeChecked();
+  });
+
   it('goes back to the code editor when the mode becomes unavailable', async () => {
     renderWithProps({}, { app: CoreApp.Explore });
     await userEvent.click(await screen.findByRole('button', { name: NL_BUTTON }));
@@ -332,6 +339,7 @@ describe('PromQueryEditorSelector natural language mode', () => {
     act(() => latestProps?.onAvailabilityChange(false));
     await expectCodeEditor();
     expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Natural language')).not.toBeInTheDocument();
   });
 });
 

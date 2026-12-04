@@ -2,15 +2,20 @@
 import { t } from '@grafana/i18n';
 import { RadioButtonGroup } from '@grafana/ui';
 
+import { NATURAL_LANGUAGE_MODE } from './naturalLanguage';
 import { QueryEditorMode } from './types';
 
+export type EditorView = QueryEditorMode | typeof NATURAL_LANGUAGE_MODE;
+
 interface Props {
-  mode: QueryEditorMode | undefined;
-  onChange: (mode: QueryEditorMode) => void;
+  mode: EditorView;
+  onChange: (mode: EditorView) => void;
+  /** Adds the natural language mode, when the Grafana Assistant app provides it. */
+  naturalLanguage?: boolean;
 }
 
-export function QueryEditorModeToggle({ mode, onChange }: Props) {
-  const editorModes = [
+export function QueryEditorModeToggle({ mode, onChange, naturalLanguage }: Props) {
+  const editorModes: Array<{ label: string; value: EditorView }> = [
     {
       label: t('grafana-prometheus.querybuilder.query-editor-mode-toggle.editor-modes.label-builder', 'Builder'),
       value: QueryEditorMode.Builder,
@@ -20,6 +25,15 @@ export function QueryEditorModeToggle({ mode, onChange }: Props) {
       value: QueryEditorMode.Code,
     },
   ];
+  if (naturalLanguage) {
+    editorModes.push({
+      label: t(
+        'grafana-prometheus.querybuilder.query-editor-mode-toggle.editor-modes.label-natural-language',
+        'Natural language'
+      ),
+      value: NATURAL_LANGUAGE_MODE,
+    });
+  }
   return (
     <div data-testid={'QueryEditorModeToggle'}>
       <RadioButtonGroup options={editorModes} size="sm" value={mode} onChange={onChange} />

@@ -466,7 +466,7 @@
         "label-explain": "Explain",
         "run-queries": "Run queries",
         "title-parsing-error-switch-builder": "Parsing error: Switch to the builder mode?",
-        "use-natural-language": "Use natural language to explore"
+        "use-natural-language": "Use natural language"
       },
       "prom-query-legend-editor": {
         "aria-label-legend": "Legend combobox",
@@ -480,7 +480,8 @@
       "query-editor-mode-toggle": {
         "editor-modes": {
           "label-builder": "Builder",
-          "label-code": "Code"
+          "label-code": "Code",
+          "label-natural-language": "Natural language"
         }
       },
       "query-pattern": {
