@@ -12,7 +12,6 @@ import { config, reportInteraction, usePluginComponent } from '@grafana/runtime'
 import { Button, ConfirmModal, Space, useStyles2 } from '@grafana/ui';
 
 import { type PromQueryEditorProps } from '../../components/types';
-import { NATURAL_LANGUAGE_MODE_FLAG, useBooleanFlag } from '../../featureFlags';
 import { type PromQuery } from '../../types';
 import { QueryPatternsModal } from '../QueryPatternsModal';
 import { promQueryEditorExplainKey, useFlag } from '../hooks/useFlag';
@@ -54,7 +53,6 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
   const { component: NaturalLanguageQuery } = usePluginComponent<NaturalLanguageQueryProps>(
     NATURAL_LANGUAGE_QUERY_COMPONENT_ID
   );
-  const naturalLanguageFlag = useBooleanFlag(NATURAL_LANGUAGE_MODE_FLAG);
   const [naturalLanguageAvailable, setNaturalLanguageAvailable] = useState(false);
   const [naturalLanguageSelected, setNaturalLanguageSelected] = useState(false);
 
@@ -66,9 +64,8 @@ export const PromQueryEditorSelector = memo<Props>((props) => {
     config.featureToggles.queryWithAssistant &&
     (app === CoreApp.Explore || app === CoreApp.Dashboard || app === CoreApp.PanelEditor);
 
-  // Explore only for now, behind this plugin's flag. The component also reports whether it is
-  // available, so a missing Assistant app or its own flag being off hides it too.
-  const naturalLanguageOffered = naturalLanguageFlag && Boolean(NaturalLanguageQuery) && app === CoreApp.Explore;
+  // Explore only for now; the component reports whether it is available, so a missing app or a disabled flag hides it.
+  const naturalLanguageOffered = Boolean(NaturalLanguageQuery) && app === CoreApp.Explore;
   const naturalLanguage = naturalLanguageOffered && naturalLanguageAvailable && naturalLanguageSelected;
 
   const onEditorModeChange = useCallback(
