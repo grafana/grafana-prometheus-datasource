@@ -401,6 +401,9 @@
         "metrics-pre-filtered": "These metrics have been pre-filtered by labels chosen in the label filters.",
         "title-metrics-explorer": "Metrics explorer"
       },
+      "natural-language": {
+        "experimental-tooltip": "This feature is experimental. The query it builds may not match what you meant, so check it before relying on it."
+      },
       "nested-query": {
         "label": {
           "ignoring": "Ignoring",

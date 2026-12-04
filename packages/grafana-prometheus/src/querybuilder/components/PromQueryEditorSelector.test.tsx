@@ -255,6 +255,8 @@ describe('PromQueryEditorSelector natural language mode', () => {
     renderWithProps({}, { app: CoreApp.Explore });
     expect(await screen.findByRole('button', { name: NL_BUTTON })).toBeInTheDocument();
     expect(screen.getByLabelText('Natural language')).toBeInTheDocument();
+    expect(screen.getByText('Experimental')).toBeInTheDocument();
+    expect(screen.getByTestId('flask')).toBeInTheDocument();
     await expectCodeEditor();
   });
 
@@ -280,6 +282,7 @@ describe('PromQueryEditorSelector natural language mode', () => {
     await expectCodeEditor();
     expect(screen.queryByRole('button', { name: NL_BUTTON })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Natural language')).not.toBeInTheDocument();
+    expect(screen.queryByText('Experimental')).not.toBeInTheDocument();
   });
 
   it('replaces the editor and Explain while selected and stores a code-mode query', async () => {
