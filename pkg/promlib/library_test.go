@@ -12,7 +12,10 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	sdkhttpclient "github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/models"
 )
 
 type fakeSender struct {
@@ -288,5 +291,24 @@ func mockSuggestResource() *backend.CallResourceRequest {
 				"end": "2022-06-01T12:00:00Z",
 				"limit": 10
 			}`),
+	}
+}
+
+func TestQueryClientOptions(t *testing.T) {
+	enabled := func(context.Context) bool { return true }
+	tests := []struct {
+		name     string
+		jsonData models.PromOptions
+		want     int
+	}{
+		{name: "defaults", want: 1},
+		{name: "custom query parameters without stats", jsonData: models.PromOptions{CustomQueryParameters: "dedup=false&partial_response=true"}, want: 1},
+		{name: "query stats enabled", jsonData: models.PromOptions{QueryStatsEnabled: true}, want: 0},
+		{name: "stats in custom query parameters", jsonData: models.PromOptions{CustomQueryParameters: "dedup=false&stats=all"}, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Len(t, queryClientOptions(&tt.jsonData, enabled), tt.want)
+		})
 	}
 }
