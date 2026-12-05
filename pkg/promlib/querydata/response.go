@@ -72,8 +72,9 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 		// with no external Accept-Encoding, so Go's transparent decompression applies.
 		iter := jsoniter.Parse(jsoniter.ConfigDefault, res.Body, 1024)
 		r := converter.ReadPrometheusStyleResult(iter, converter.Options{
-			MaxSeries:  s.seriesLimit(ctx),
-			LongVector: q.LongVector && queryType == models.InstantQueryType,
+			HideWarnings: s.hideWarnings,
+			MaxSeries:    s.seriesLimit(ctx),
+			LongVector:   q.LongVector && queryType == models.InstantQueryType,
 		})
 		if errors.Is(r.Error, converter.ErrMaxSeriesExceeded) {
 			instrumentation.UpdateSeriesLimitExceededMetrics()
