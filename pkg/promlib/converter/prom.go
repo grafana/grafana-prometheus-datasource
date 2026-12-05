@@ -2,6 +2,7 @@ package converter
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -24,12 +25,22 @@ type Options struct {
 	// HideWarnings drops the warnings and infos that Prometheus returns next to the
 	// result, so they never reach the frame metadata.
 	HideWarnings bool
+	// MaxSeries is the most series a matrix or vector result may hold. Zero means no limit.
+	MaxSeries int
 	// LongVector reads a vector result into one numeric-long frame instead of one numeric-multi frame per series.
 	LongVector bool
 }
 
+// ErrMaxSeriesExceeded is the error for a result with more series than Options.MaxSeries.
+// Its text is a stable token for callers that see only the error message.
+var ErrMaxSeriesExceeded = errors.New("err-prometheus-max-series-per-query")
+
 func rspErr(e error) backend.DataResponse {
 	return backend.DataResponse{Error: e, ErrorSource: status.SourceDownstream}
+}
+
+func maxSeriesExceeded(limit int) backend.DataResponse {
+	return rspErr(fmt.Errorf("query returned more than %d series, the series limit of this Grafana instance (%w)", limit, ErrMaxSeriesExceeded))
 }
 
 // ReadPrometheusStyleResult will read results from a prometheus or loki server and return data frames
@@ -307,7 +318,7 @@ func readResult(resultType string, rsp backend.DataResponse, iter *sdkjsoniter.I
 	switch resultType {
 	case "matrix", "vector":
 		if resultType == "vector" && opt.LongVector {
-			rsp = readVectorLong(iter)
+			rsp = readVectorLong(iter, opt.MaxSeries)
 		} else {
 			rsp = readMatrixOrVectorMulti(iter, resultType, opt)
 		}
@@ -635,12 +646,17 @@ func readScalar(iter *sdkjsoniter.Iterator) backend.DataResponse {
 func readMatrixOrVectorMulti(iter *sdkjsoniter.Iterator, resultType string, opt Options) backend.DataResponse {
 	rsp := backend.DataResponse{}
 	size := 0
+	seriesCount := 0
 	previousHistogramSize := -1
 	histogramCapacityHint := 0
 
 	for more, err := iter.ReadArray(); more; more, err = iter.ReadArray() {
 		if err != nil {
 			return rspErr(err)
+		}
+		seriesCount++
+		if opt.MaxSeries > 0 && seriesCount > opt.MaxSeries {
+			return maxSeriesExceeded(opt.MaxSeries)
 		}
 
 		// First read all values to temporary storage
@@ -744,18 +760,23 @@ const longVectorMaxCellsPerLabel = 32
 // readVectorLong reads a vector result into one numeric-long frame with the columns and rows that
 // transformDFToTable in @grafana/prometheus builds from one frame per series. A result whose series share
 // few label names keeps one frame per series.
-func readVectorLong(iter *sdkjsoniter.Iterator) backend.DataResponse {
+func readVectorLong(iter *sdkjsoniter.Iterator, maxSeries int) backend.DataResponse {
 	rsp := backend.DataResponse{}
 	var times []time.Time
 	var values []float64
 	var rows []data.Labels
 	keyCounts := map[string]int{}
 	var labelKeys []string
+	seriesCount := 0
 	var pairs int
 
 	for more, err := iter.ReadArray(); more; more, err = iter.ReadArray() {
 		if err != nil {
 			return rspErr(err)
+		}
+		seriesCount++
+		if maxSeries > 0 && seriesCount > maxSeries {
+			return maxSeriesExceeded(maxSeries)
 		}
 
 		var labels data.Labels
