@@ -26,6 +26,11 @@ type Options struct {
 	MaxSeries int
 	// LongVector reads a vector result into one numeric-long frame instead of one numeric-multi frame per series.
 	LongVector bool
+	// OnFrame, when set, gets each matrix or vector series once the next series is read, so that the
+	// series do not stay in memory. The last series stays in the result. The warnings, infos and stats
+	// come after the result in the response, so they go on that last series. A LongVector result is
+	// returned whole and does not call OnFrame.
+	OnFrame func(*data.Frame) error
 }
 
 // ErrMaxSeriesExceeded is the error for a result with more series than Options.MaxSeries.
@@ -650,6 +655,12 @@ func readMatrixOrVectorMulti(iter *sdkjsoniter.Iterator, resultType string, opt 
 	for more, err := iter.ReadArray(); more; more, err = iter.ReadArray() {
 		if err != nil {
 			return rspErr(err)
+		}
+		if opt.OnFrame != nil && len(rsp.Frames) > 0 {
+			if err := opt.OnFrame(rsp.Frames[0]); err != nil {
+				return backend.DataResponse{Error: err}
+			}
+			rsp.Frames = rsp.Frames[:0]
 		}
 		seriesCount++
 		if opt.MaxSeries > 0 && seriesCount > opt.MaxSeries {
