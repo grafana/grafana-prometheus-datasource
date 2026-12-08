@@ -390,4 +390,38 @@ func TestReadPrometheusStyleResultOnFrame(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, string(e), string(a))
 	})
+
+	t.Run("a long vector with one frame per series streams those frames", func(t *testing.T) {
+		input := makeDistinctLabelVectorWorkload(200)
+		read := func(opt Options) backend.DataResponse {
+			return ReadPrometheusStyleResult(jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, input), opt)
+		}
+		expected := read(Options{LongVector: true})
+		require.NoError(t, expected.Error)
+		require.Len(t, expected.Frames, 200)
+
+		var written data.Frames
+		rsp := read(Options{LongVector: true, OnFrame: collect(&written)})
+		require.NoError(t, rsp.Error)
+		require.Len(t, rsp.Frames, 1)
+		require.Len(t, written, 199)
+		e, err := json.Marshal(expected.Frames)
+		require.NoError(t, err)
+		a, err := json.Marshal(append(written, rsp.Frames...))
+		require.NoError(t, err)
+		require.Equal(t, string(e), string(a))
+	})
+
+	t.Run("an OnFrame error stops a long vector with one frame per series", func(t *testing.T) {
+		writeErr := errors.New("write failed")
+		calls := 0
+		rsp := ReadPrometheusStyleResult(jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, makeDistinctLabelVectorWorkload(200)),
+			Options{LongVector: true, OnFrame: func(*data.Frame) error {
+				calls++
+				return writeErr
+			}})
+		require.ErrorIs(t, rsp.Error, writeErr)
+		require.Empty(t, rsp.Frames)
+		require.Equal(t, 1, calls)
+	})
 }
