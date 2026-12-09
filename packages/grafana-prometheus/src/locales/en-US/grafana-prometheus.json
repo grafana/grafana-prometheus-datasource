@@ -401,6 +401,9 @@
         "metrics-pre-filtered": "These metrics have been pre-filtered by labels chosen in the label filters.",
         "title-metrics-explorer": "Metrics explorer"
       },
+      "natural-language": {
+        "experimental-tooltip": "This feature is experimental"
+      },
       "nested-query": {
         "label": {
           "ignoring": "Ignoring",
@@ -479,7 +482,8 @@
       "query-editor-mode-toggle": {
         "editor-modes": {
           "label-builder": "Builder",
-          "label-code": "Code"
+          "label-code": "Code",
+          "label-natural-language": "Natural language"
         }
       },
       "query-pattern": {

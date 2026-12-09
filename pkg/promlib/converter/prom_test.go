@@ -1,6 +1,8 @@
 package converter
 
 import (
+	"encoding/json"
+	"errors"
 	"math"
 	"os"
 	"path"
@@ -248,4 +250,144 @@ func assertNumericStringValues(t *testing.T, field *data.Field) {
 	assert.True(t, math.IsNaN(field.At(2).(float64)))
 	assert.Equal(t, math.Inf(1), field.At(3))
 	assert.Equal(t, math.Inf(-1), field.At(4))
+}
+
+func readTestdata(t *testing.T, name string, opt Options) backend.DataResponse {
+	t.Helper()
+	// nolint:gosec
+	f, err := os.Open(path.Join("testdata", name+".json"))
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	return ReadPrometheusStyleResult(jsoniter.Parse(sdkjsoniter.ConfigDefault, f, 1024), opt)
+}
+
+func TestReadPrometheusStyleResultMaxSeries(t *testing.T) {
+	read := readTestdata
+
+	t.Run("series count at the limit is returned in full", func(t *testing.T) {
+		rsp := read(t, "prom-vector", Options{MaxSeries: 5})
+		require.NoError(t, rsp.Error)
+		require.Len(t, rsp.Frames, 5)
+	})
+
+	t.Run("zero means no limit", func(t *testing.T) {
+		rsp := read(t, "prom-vector", Options{})
+		require.NoError(t, rsp.Error)
+		require.Len(t, rsp.Frames, 5)
+	})
+
+	t.Run("series count over the limit fails without frames", func(t *testing.T) {
+		for _, name := range []string{"prom-vector", "prom-matrix", "prom-matrix-histogram-partitioned"} {
+			t.Run(name, func(t *testing.T) {
+				rsp := read(t, name, Options{MaxSeries: 1})
+				require.ErrorIs(t, rsp.Error, ErrMaxSeriesExceeded)
+				require.ErrorContains(t, rsp.Error, "more than 1 series")
+				require.ErrorContains(t, rsp.Error, "err-prometheus-max-series-per-query")
+				require.Equal(t, backend.ErrorSourceDownstream, rsp.ErrorSource)
+				require.Empty(t, rsp.Frames)
+			})
+		}
+	})
+
+	t.Run("a long vector over the limit fails without frames", func(t *testing.T) {
+		rsp := read(t, "prom-vector", Options{MaxSeries: 1, LongVector: true})
+		require.ErrorIs(t, rsp.Error, ErrMaxSeriesExceeded)
+		require.Empty(t, rsp.Frames)
+	})
+}
+
+// TestReadPrometheusStyleResultOnFrame makes sure that OnFrame gets each series but the last, in the order that
+// ReadPrometheusStyleResult returns them, and that the result keeps only the last series.
+func TestReadPrometheusStyleResultOnFrame(t *testing.T) {
+	collect := func(written *data.Frames) func(*data.Frame) error {
+		return func(f *data.Frame) error {
+			*written = append(*written, f)
+			return nil
+		}
+	}
+
+	for _, name := range []string{
+		"prom-matrix",
+		"prom-query-range-big",
+		"prom-vector",
+		"prom-matrix-with-nans",
+		"prom-matrix-histogram-partitioned",
+		"prom-vector-histogram-no-labels",
+	} {
+		t.Run(name, func(t *testing.T) {
+			expected := readTestdata(t, name, Options{})
+			require.NoError(t, expected.Error)
+
+			var written data.Frames
+			rsp := readTestdata(t, name, Options{OnFrame: collect(&written)})
+			require.NoError(t, rsp.Error)
+			require.Len(t, rsp.Frames, 1)
+			require.Len(t, written, len(expected.Frames)-1)
+			// The JSON treats NaN and Inf values as equal.
+			e, err := json.Marshal(expected.Frames)
+			require.NoError(t, err)
+			a, err := json.Marshal(append(written, rsp.Frames...))
+			require.NoError(t, err)
+			require.Equal(t, string(e), string(a))
+		})
+	}
+
+	t.Run("notices go on the last series", func(t *testing.T) {
+		for _, name := range []string{"prom-warnings", "prom-infos"} {
+			t.Run(name, func(t *testing.T) {
+				expected := readTestdata(t, name, Options{})
+				require.NoError(t, expected.Error)
+
+				var written data.Frames
+				rsp := readTestdata(t, name, Options{OnFrame: collect(&written)})
+				require.NoError(t, rsp.Error)
+				require.NotEmpty(t, written)
+				for _, f := range written {
+					require.Empty(t, f.Meta.Notices)
+				}
+				require.Len(t, rsp.Frames, 1)
+				require.NotEmpty(t, rsp.Frames[0].Meta.Notices)
+				require.Equal(t, expected.Frames[0].Meta.Notices, rsp.Frames[0].Meta.Notices)
+			})
+		}
+	})
+
+	t.Run("an OnFrame error stops the read", func(t *testing.T) {
+		writeErr := errors.New("write failed")
+		calls := 0
+		rsp := readTestdata(t, "prom-query-range-big", Options{OnFrame: func(*data.Frame) error {
+			calls++
+			return writeErr
+		}})
+		require.ErrorIs(t, rsp.Error, writeErr)
+		require.Equal(t, 1, calls)
+		require.Empty(t, rsp.Frames)
+	})
+
+	t.Run("the series limit still fails once the limit is sent", func(t *testing.T) {
+		var written data.Frames
+		rsp := readTestdata(t, "prom-vector", Options{MaxSeries: 2, OnFrame: collect(&written)})
+		require.ErrorIs(t, rsp.Error, ErrMaxSeriesExceeded)
+		require.Equal(t, backend.ErrorSourceDownstream, rsp.ErrorSource)
+		require.Empty(t, rsp.Frames)
+		require.Len(t, written, 2)
+	})
+
+	t.Run("a long vector ignores OnFrame", func(t *testing.T) {
+		expected := readTestdata(t, "prom-vector", Options{LongVector: true})
+		require.NoError(t, expected.Error)
+
+		calls := 0
+		rsp := readTestdata(t, "prom-vector", Options{LongVector: true, OnFrame: func(*data.Frame) error {
+			calls++
+			return nil
+		}})
+		require.NoError(t, rsp.Error)
+		require.Zero(t, calls)
+		e, err := json.Marshal(expected.Frames)
+		require.NoError(t, err)
+		a, err := json.Marshal(rsp.Frames)
+		require.NoError(t, err)
+		require.Equal(t, string(e), string(a))
+	})
 }

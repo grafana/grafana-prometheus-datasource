@@ -2,6 +2,7 @@ package querydata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,14 +12,32 @@ import (
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/config"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 	jsoniter "github.com/json-iterator/go"
 
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/converter"
+	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/instrumentation"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/models"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/querydata/exemplar"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/utils"
 )
+
+// seriesLimitConfigKey carries the [dataproxy] series_limit setting from Grafana.
+const seriesLimitConfigKey = "GF_SERIES_LIMIT"
+
+func (s *QueryData) seriesLimit(ctx context.Context) int {
+	raw := config.GrafanaConfigFromContext(ctx).Get(seriesLimitConfigKey)
+	if raw == "" {
+		return 0
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 0 {
+		s.log.FromContext(ctx).Warn("Ignoring invalid series limit", "key", seriesLimitConfigKey, "value", raw)
+		return 0
+	}
+	return limit
+}
 
 func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *http.Response, queryType models.TimeSeriesQueryType) backend.DataResponse {
 	defer func() {
@@ -30,17 +49,8 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 	ctx, endSpan := utils.StartTrace(ctx, s.tracer, "datasource.prometheus.parseResponse")
 	defer endSpan()
 
-	statusCode := res.StatusCode
-
 	switch {
-	// Status codes that Prometheus might return
-	// so we want to parse the response
-	// https://prometheus.io/docs/prometheus/latest/querying/api/#format-overview
-	case statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices,
-		statusCode == http.StatusBadRequest,
-		statusCode == http.StatusUnprocessableEntity,
-		statusCode == http.StatusServiceUnavailable:
-
+	case isPrometheusResponse(res.StatusCode):
 		// res.Body is read directly without calling utils.Decode because Go's
 		// http.Transport transparently decompresses gzip responses when it
 		// adds Accept-Encoding: gzip itself. At that point Content-Encoding is
@@ -53,8 +63,12 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 		// with no external Accept-Encoding, so Go's transparent decompression applies.
 		iter := jsoniter.Parse(jsoniter.ConfigDefault, res.Body, 1024)
 		r := converter.ReadPrometheusStyleResult(iter, converter.Options{
+			MaxSeries:  s.seriesLimit(ctx),
 			LongVector: q.LongVector && queryType == models.InstantQueryType,
 		})
+		if errors.Is(r.Error, converter.ErrMaxSeriesExceeded) {
+			instrumentation.UpdateSeriesLimitExceededMetrics()
+		}
 		r.Status = backend.Status(res.StatusCode)
 
 		// Add frame to attach metadata
@@ -70,16 +84,7 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 				addMetadataToMultiFrame(q, frame)
 			}
 			if i == 0 {
-				frame.Meta.ExecutedQueryString = executedQueryString(q)
-				if frame.Meta.Custom == nil {
-					frame.Meta.Custom = make(map[string]any)
-				}
-				if custom, ok := frame.Meta.Custom.(map[string]any); ok {
-					// This is required for incremental querying feature
-					// Knowing the calculated minStep is required for merging and caching the frames on frontend side
-					custom["calculatedMinStep"] = q.Step.Milliseconds()
-				}
-				frame.Meta.Stats = append(frame.Meta.Stats, parseQueryStats(res.Header, queryType)...)
+				addFirstFrameMetadata(q, frame, res.Header, queryType)
 			}
 		}
 
@@ -89,26 +94,54 @@ func (s *QueryData) parseResponse(ctx context.Context, q *models.Query, res *htt
 
 		return r
 	default:
-		// Unknown status code. We don't want to parse the response.
-		const maxBodySize = 1024
-		lr := io.LimitReader(res.Body, maxBodySize)
-		tb, _ := io.ReadAll(lr)
-
-		s.log.FromContext(ctx).Error("Unexpected response received", "status", statusCode, "body", tb)
-
-		errResp := backend.DataResponse{
-			Error:       fmt.Errorf("unexpected response with status code %d: %s", statusCode, tb),
-			ErrorSource: backend.ErrorSourceFromHTTPStatus(statusCode),
-			Status:      backend.Status(statusCode),
-		}
-
-		f := data.NewFrame("")
-		addMetadataToMultiFrame(q, f)
-		f.Meta.ExecutedQueryString = executedQueryString(q)
-		errResp.Frames = append(errResp.Frames, f)
-
-		return errResp
+		return s.unexpectedResponse(ctx, q, res)
 	}
+}
+
+// isPrometheusResponse reports whether Prometheus might return the status code, so that the body has its JSON
+// format: https://prometheus.io/docs/prometheus/latest/querying/api/#format-overview
+func isPrometheusResponse(statusCode int) bool {
+	return statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices ||
+		statusCode == http.StatusBadRequest ||
+		statusCode == http.StatusUnprocessableEntity ||
+		statusCode == http.StatusServiceUnavailable
+}
+
+// unexpectedResponse is the error response for a status code that Prometheus does not return. The body is not parsed.
+func (s *QueryData) unexpectedResponse(ctx context.Context, q *models.Query, res *http.Response) backend.DataResponse {
+	const maxBodySize = 1024
+	lr := io.LimitReader(res.Body, maxBodySize)
+	tb, _ := io.ReadAll(lr)
+
+	s.log.FromContext(ctx).Error("Unexpected response received", "status", res.StatusCode, "body", tb)
+
+	errResp := backend.DataResponse{
+		Error:       fmt.Errorf("unexpected response with status code %d: %s", res.StatusCode, tb),
+		ErrorSource: backend.ErrorSourceFromHTTPStatus(res.StatusCode),
+		Status:      backend.Status(res.StatusCode),
+	}
+
+	f := data.NewFrame("")
+	addMetadataToMultiFrame(q, f)
+	f.Meta.ExecutedQueryString = executedQueryString(q)
+	errResp.Frames = append(errResp.Frames, f)
+
+	return errResp
+}
+
+// addFirstFrameMetadata adds the metadata that only the first frame of a response gets. The frame must already
+// have its meta, from addMetadataToMultiFrame or addMetadataToLongFrame.
+func addFirstFrameMetadata(q *models.Query, frame *data.Frame, header http.Header, queryType models.TimeSeriesQueryType) {
+	frame.Meta.ExecutedQueryString = executedQueryString(q)
+	if frame.Meta.Custom == nil {
+		frame.Meta.Custom = make(map[string]any)
+	}
+	if custom, ok := frame.Meta.Custom.(map[string]any); ok {
+		// This is required for incremental querying feature
+		// Knowing the calculated minStep is required for merging and caching the frames on frontend side
+		custom["calculatedMinStep"] = q.Step.Milliseconds()
+	}
+	frame.Meta.Stats = append(frame.Meta.Stats, parseQueryStats(header, queryType)...)
 }
 
 // knownQueryStats maps Mimir's Server-Timing metric names to the display
