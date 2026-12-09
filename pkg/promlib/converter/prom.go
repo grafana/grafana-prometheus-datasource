@@ -29,7 +29,8 @@ type Options struct {
 	// OnFrame, when set, gets each matrix or vector series once the next series is read, so that the
 	// series do not stay in memory. The last series stays in the result. The warnings, infos and stats
 	// come after the result in the response, so they go on that last series. A LongVector result is
-	// returned whole and does not call OnFrame.
+	// returned whole and does not call OnFrame, unless it keeps one frame per series: then OnFrame gets
+	// each of those frames but the last.
 	OnFrame func(*data.Frame) error
 }
 
@@ -320,7 +321,7 @@ func readResult(resultType string, rsp backend.DataResponse, iter *sdkjsoniter.I
 	switch resultType {
 	case "matrix", "vector":
 		if resultType == "vector" && opt.LongVector {
-			rsp = readVectorLong(iter, opt.MaxSeries)
+			rsp = readVectorLong(iter, opt.MaxSeries, opt.OnFrame)
 		} else {
 			rsp = readMatrixOrVectorMulti(iter, resultType, opt)
 		}
@@ -767,8 +768,8 @@ const longVectorMaxCellsPerLabel = 32
 
 // readVectorLong reads a vector result into one numeric-long frame with the columns and rows that
 // transformDFToTable in @grafana/prometheus builds from one frame per series. A result whose series share
-// few label names keeps one frame per series.
-func readVectorLong(iter *sdkjsoniter.Iterator, maxSeries int) backend.DataResponse {
+// few label names keeps one frame per series. Those frames go to onFrame, when set, as in Options.OnFrame.
+func readVectorLong(iter *sdkjsoniter.Iterator, maxSeries int, onFrame func(*data.Frame) error) backend.DataResponse {
 	rsp := backend.DataResponse{}
 	var times []time.Time
 	var values []float64
@@ -852,7 +853,17 @@ func readVectorLong(iter *sdkjsoniter.Iterator, maxSeries int) backend.DataRespo
 	}
 
 	if len(labelKeys)*len(rows) > longVectorMaxCellsPerLabel*pairs {
-		rsp.Frames = append(vectorSeriesFrames(times, values, rows), rsp.Frames...)
+		first := 0
+		if onFrame != nil {
+			// Build the frames one at a time, so that only one of them is in memory.
+			for first = 0; first < len(times)-1; first++ {
+				if err := onFrame(vectorSeriesFrames(times[first:first+1], values[first:first+1], rows[first:first+1])[0]); err != nil {
+					return backend.DataResponse{Error: err}
+				}
+				rows[first] = nil
+			}
+		}
+		rsp.Frames = append(vectorSeriesFrames(times[first:], values[first:], rows[first:]), rsp.Frames...)
 		return rsp
 	}
 

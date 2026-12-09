@@ -573,12 +573,27 @@ func TestExecuteChunkedSendsTheExemplarRequestWithTheOthers(t *testing.T) {
 // Prometheus response, so ExecuteChunked puts them on the last series, and Execute puts them on every series.
 // Grafana shows the notices of all frames without duplicates, so users see the same notices.
 func TestExecuteChunkedPutsTheNoticesOnTheLastSeries(t *testing.T) {
-	query := []backend.DataQuery{promQuery(t, "A", models.PrometheusQueryProperties{Expr: "up", Instant: true})}
+	instant := []backend.DataQuery{promQuery(t, "A", models.PrometheusQueryProperties{Expr: "up", Instant: true})}
+	instantTable := []backend.DataQuery{rawQuery("A", `{"expr":"up","instant":true,"format":"table","longVector":true}`)}
+	cases := []struct {
+		name  string
+		body  func(t *testing.T) string
+		query []backend.DataQuery
+	}{
+		{"prom-warnings", func(t *testing.T) string { return readFixture(t, "../converter/testdata/prom-warnings.json") }, instant},
+		{"prom-infos", func(t *testing.T) string { return readFixture(t, "../converter/testdata/prom-infos.json") }, instant},
+		{
+			"instant table with distinct label names",
+			func(*testing.T) string {
+				return strings.TrimSuffix(distinctLabelNames(50), "}") + `,"warnings":["w"],"infos":["i"]}`
+			},
+			instantTable,
+		},
+	}
 	for _, cf := range chunkFormats {
-		for _, name := range []string{"prom-warnings", "prom-infos"} {
-			t.Run(cf.name+"/"+name, func(t *testing.T) {
-				fx := sameResponse(readFixture(t, "../converter/testdata/"+name+".json"))
-				unary, w, err := runBothQueries(t, fx, query, cf.format)
+		for _, tc := range cases {
+			t.Run(cf.name+"/"+tc.name, func(t *testing.T) {
+				unary, w, err := runBothQueries(t, sameResponse(tc.body(t)), tc.query, cf.format)
 				require.NoError(t, err)
 				expected := asReceived(t, cf.format, "A", unary.Responses["A"].Frames)
 				actual := w.accumulate(t)["A"].Frames
