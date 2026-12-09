@@ -1,7 +1,7 @@
 {
   "name": "grafana-prometheus-datasource",
   "version": "13.4.0",
-  "packageManager": "npm@11.21.3",
+  "packageManager": "npm@12.2.3",
   "private": true,
   "engines": {
     "node": ">=24",
