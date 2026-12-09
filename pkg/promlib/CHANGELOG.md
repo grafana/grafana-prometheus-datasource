@@ -1,5 +1,23 @@
 # promlib
 
+## 0.0.31
+
+🐛 Move the status check, the unexpected-response error and the first-frame metadata out of `parseResponse` into helpers, so the chunked query path can share them. No change in query results. ([#482](https://github.com/grafana/grafana-prometheus-datasource/pull/482))
+
+🐛 Add experimental `QueryData.ExecuteChunked`, which runs the queries as `Execute` does and writes each series as its own chunk. Nothing calls it yet.
+
+🐛 Prometheus: Stream the per-series frames of an instant table query whose series share few label names ([#487](https://github.com/grafana/grafana-prometheus-datasource/pull/487))
+
+⚙️ Update grafana-plugin-sdk-go to v0.303.2. ([#480](https://github.com/grafana/grafana-prometheus-datasource/pull/480))
+
+🐛 Add a series limit. When Grafana sends `GF_SERIES_LIMIT` in the plugin configuration, a query result with more series than the limit fails with a downstream error before its frames are built. ([#440](https://github.com/grafana/grafana-prometheus-datasource/pull/440))
+
+🐛 Add `converter.Options.OnFrame`, which receives each matrix or vector series once the next one is read, so a caller can send series one at a time. With it unset, the output is unchanged. ([#481](https://github.com/grafana/grafana-prometheus-datasource/pull/481))
+
+🐛 Add `BenchmarkExecuteVsExecuteChunked`, which compares the peak heap, time and allocations of `Execute` and `ExecuteChunked`.
+
+🐛 Add experimental `Service.QueryChunkedData`, which writes each series of a query as its own chunk. ([#485](https://github.com/grafana/grafana-prometheus-datasource/pull/485))
+
 ## 0.0.30
 
 🐛 Return one frame per series for an instant `longVector` result whose series share few label names. The numeric-long frame holds a cell for every series and label name, so for these results it grew much larger than the reply.
