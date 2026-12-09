@@ -2,7 +2,7 @@
   "author": "Grafana Labs",
   "license": "AGPL-3.0-only",
   "name": "@grafana/prometheus",
-  "version": "13.2.6",
+  "version": "13.3.0",
   "description": "Grafana Prometheus Library",
   "packageManager": "npm@11.21.3",
   "keywords": [
