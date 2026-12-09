@@ -1,5 +1,29 @@
 # grafana-prometheus-datasource
 
+## 13.4.0
+
+🚀 Add experimental `QueryChunkedData`, which streams each series of a response as its own chunk. Grafana calls it only when a caller asks for chunked query results. ([#485](https://github.com/grafana/grafana-prometheus-datasource/pull/485))
+
+🚀 Add a natural language mode to Explore's Prometheus query editor, opened from the "Natural language" editor mode. It only appears when the grafana-assistant-app provides the natural language query component. The mode sends the prompt and the datasource's metric and label names to the Grafana Assistant's classifier model to build the query. ([#477](https://github.com/grafana/grafana-prometheus-datasource/pull/477))
+
+⚙️ Update grafana-plugin-sdk-go to v0.303.2. ([#480](https://github.com/grafana/grafana-prometheus-datasource/pull/480))
+
+🐛 Add a series limit. When Grafana sends `GF_SERIES_LIMIT` in the plugin configuration, a query result with more series than the limit fails with a downstream error before its frames are built. ([#440](https://github.com/grafana/grafana-prometheus-datasource/pull/440))
+
+🐛 Prometheus: Stream the per-series frames of an instant table query whose series share few label names ([#487](https://github.com/grafana/grafana-prometheus-datasource/pull/487))
+
+🐛 Add experimental `Service.QueryChunkedData`, which writes each series of a query as its own chunk. ([#485](https://github.com/grafana/grafana-prometheus-datasource/pull/485))
+
+🐛 Move the status check, the unexpected-response error and the first-frame metadata out of `parseResponse` into helpers, so the chunked query path can share them. No change in query results. ([#482](https://github.com/grafana/grafana-prometheus-datasource/pull/482))
+
+🐛 Add `converter.Options.OnFrame`, which receives each matrix or vector series once the next one is read, so a caller can send series one at a time. With it unset, the output is unchanged. ([#481](https://github.com/grafana/grafana-prometheus-datasource/pull/481))
+
+🐛 Add experimental `QueryData.ExecuteChunked`, which runs the queries as `Execute` does and writes each series as its own chunk. Nothing calls it yet.
+
+🐛 Add `BenchmarkExecuteVsExecuteChunked`, which compares the peak heap, time and allocations of `Execute` and `ExecuteChunked`.
+
+🐛 Add `npm run server:chunked`, a dev environment with Grafana nightly and chunked query streaming turned on. ([#483](https://github.com/grafana/grafana-prometheus-datasource/pull/483))
+
 ## 13.3.2
 
 🐛 Return one frame per series for an instant `longVector` result whose series share few label names. The numeric-long frame holds a cell for every series and label name, so for these results it grew much larger than the reply.
@@ -206,8 +230,7 @@
 
 🐛 Updating CI/CD workflows ([#228](https://github.com/grafana/grafana-prometheus-datasource/pull/228))
 
-🐛 Fix: Strip stale encoding headers and forward only allowlisted Grafana headers upstream ([#232](https://github.
-com/grafana/grafana-prometheus-datasource/pull/232))
+🐛 Fix: Strip stale encoding headers and forward only allowlisted Grafana headers upstream ([#232](https://github.com/grafana/grafana-prometheus-datasource/pull/232))
 
 🐛 Fix: Forward caching headers for suggestions endpoint ([#234](https://github.com/grafana/grafana-prometheus-datasource/pull/234))
 
