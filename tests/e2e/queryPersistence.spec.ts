@@ -1,78 +1,57 @@
 import { type E2ESelectorGroups, expect, type PanelEditPage, test } from '@grafana/plugin-e2e';
-import { type APIRequestContext, type Locator, type Page, type Response } from '@playwright/test';
+import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource, type ResolvedDataSource } from './env';
+import { createDashboard, deleteCreatedDashboards, getQueryEditorRow, isDashboardSave, selectMode } from './helpers';
 
 // E6, query state persistence: the query text in the panel editor survives save and reload, a panel editor tab
 // switch, opening and closing Query Inspector, and a round-trip between code and builder mode.
 
-// Grafana 13 migrated query editor row selectors from aria-label to data-testid
-// (https://github.com/grafana/grafana/pull/121784). This helper matches both so tests work across versions
-// until @grafana/plugin-e2e ships a fix and this repo upgrades.
-function getQueryEditorRow(page: Page, refId: string): Locator {
-  return page.locator('[data-testid="data-testid Query editor row"], [aria-label="Query editor row"]').filter({
-    has: page.locator(
-      `[data-testid="data-testid Query editor row title ${refId}"], [aria-label="Query editor row title ${refId}"]`
-    ),
-  });
-}
-
-/** Dashboards that the current test created. `afterEach` deletes them, so the shared Cloud instance stays clean. */
-const createdDashboardUids: string[] = [];
-
 test.afterEach(async ({ page }) => {
-  for (const uid of createdDashboardUids.splice(0)) {
-    await page.request.delete(`/api/dashboards/uid/${uid}`);
-  }
+  await deleteCreatedDashboards(page.request);
 });
+
+type Fixtures = {
+  gotoPanelEditPage: (args: { dashboard: { uid: string }; id: string }) => Promise<PanelEditPage>;
+  page: Page;
+  selectors: E2ESelectorGroups;
+};
 
 /**
  * Creates a dashboard with one Prometheus panel whose query is empty, and a custom variable `topk` for the
- * template variable round-trip. The uid is unique per test, so parallel workers and the shared Cloud instance
- * never collide. A dashboard uid holds at most 40 characters.
+ * template variable round-trip.
  */
-async function createDashboard(api: APIRequestContext, dataSource: ResolvedDataSource): Promise<string> {
-  const uid = `e6-persistence-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+async function createPanelDashboard(api: APIRequestContext, dataSource: ResolvedDataSource): Promise<string> {
   const datasource = { type: 'prometheus', uid: dataSource.uid };
-  const response = await api.post('/api/dashboards/db', {
-    data: {
-      dashboard: {
-        uid,
-        title: `E6 query persistence ${uid}`,
-        schemaVersion: 39,
-        time: { from: 'now-15m', to: 'now' },
-        templating: {
-          list: [
-            {
-              type: 'custom',
-              name: 'topk',
-              label: 'topk',
-              query: '3,5',
-              current: { text: '3', value: '3' },
-              options: [
-                { text: '3', value: '3', selected: true },
-                { text: '5', value: '5', selected: false },
-              ],
-            },
+  return createDashboard(api, 'e6', {
+    schemaVersion: 39,
+    time: { from: 'now-15m', to: 'now' },
+    templating: {
+      list: [
+        {
+          type: 'custom',
+          name: 'topk',
+          label: 'topk',
+          query: '3,5',
+          current: { text: '3', value: '3' },
+          options: [
+            { text: '3', value: '3', selected: true },
+            { text: '5', value: '5', selected: false },
           ],
         },
-        panels: [
-          {
-            id: 1,
-            type: 'timeseries',
-            title: 'Query persistence',
-            gridPos: { x: 0, y: 0, w: 24, h: 8 },
-            datasource,
-            targets: [{ refId: 'A', datasource, expr: '', editorMode: 'code', range: true }],
-          },
-        ],
-      },
-      overwrite: false,
+      ],
     },
+    panels: [
+      {
+        id: 1,
+        type: 'timeseries',
+        title: 'Query persistence',
+        gridPos: { x: 0, y: 0, w: 24, h: 8 },
+        datasource,
+        targets: [{ refId: 'A', datasource, expr: '', editorMode: 'code', range: true }],
+      },
+    ],
   });
-  expect(response.status(), await response.text()).toBe(200);
-  createdDashboardUids.push(uid);
-  return uid;
 }
 
 /**
@@ -88,14 +67,9 @@ function codeEditor(panelEditPage: PanelEditPage, queryRow: Locator, selectors: 
 
 /**
  * Opens the panel in the editor and selects Code mode. Every test starts from the empty query of
- * `createDashboard`, so the "Kick start your query" button is visible: `commitQuery` waits for it to go.
+ * `createPanelDashboard`, so the "Kick start your query" button is visible: `commitQuery` waits for it to go.
  */
-async function openCodeEditor(
-  gotoPanelEditPage: (args: { dashboard: { uid: string }; id: string }) => Promise<PanelEditPage>,
-  page: Page,
-  uid: string,
-  selectors: E2ESelectorGroups
-): Promise<{ panelEditPage: PanelEditPage; queryRow: Locator; editor: Locator }> {
+async function openCodeEditor({ gotoPanelEditPage, page, selectors }: Fixtures, uid: string) {
   const panelEditPage = await gotoPanelEditPage({ dashboard: { uid }, id: '1' });
   const queryRow = getQueryEditorRow(page, 'A');
   await selectMode(queryRow, 'Code');
@@ -106,47 +80,52 @@ async function openCodeEditor(
 }
 
 /**
- * Types a one-line query into Monaco and checks the result. Typing can trigger auto-closing brackets, and
- * keyboard input into Monaco sometimes doesn't land on the first try in headless Chromium, so the value is
- * checked and the typing retried. Select-all makes a retry replace the earlier attempt.
+ * Types a one-line query into Monaco and checks the result. Keystrokes that land outside the editor would set
+ * off Grafana's keyboard shortcuts, so the focus is checked first. Keyboard input into Monaco sometimes doesn't
+ * land on the first try in headless Chromium, so the typing is retried, and select-all makes a retry replace
+ * the earlier attempt.
  */
 async function typeQuery(page: Page, editor: Locator, expr: string): Promise<void> {
+  const textarea = editor.locator('textarea');
   await expect(async () => {
     await editor.click();
+    await expect(textarea).toBeFocused({ timeout: 2_000 });
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type(expr);
-    await expect(editor.locator('textarea')).toHaveValue(expr, { timeout: 2_000 });
+    await expect(textarea).toHaveValue(expr, { timeout: 2_000 });
   }).toPass({ intervals: [500, 1_000, 2_000], timeout: isCloudRun ? 60_000 : 20_000 });
 }
 
 /**
- * Moves focus out of the code editor and waits until the panel holds the typed query.
+ * How a test acts on the next control after typing.
  *
- * The code editor reports its text only when it loses focus, and Monaco fires that blur from a timer. A
- * click whose mousedown and mouseup land within the same frame, such as Playwright's default click or a
- * touch tap, reaches the next control before the text is committed, and the query is lost. The test at
- * the end of this file reproduces that bug. So these tests commit the query first, as the editor's blur
- * does for a click at human speed, and then run the step under test with a plain click. The "Kick start
- * your query" button renders only while the query is empty, so its disappearance shows the commit landed.
+ * - `tap`: taps the control straight away, as a user on a touch screen does. A tap fires mousedown, mouseup
+ *   and click together. The code editor sends its text to the panel only on blur, which Monaco fires from a
+ *   timer, so a tap reaches the next control before the text is committed. This is the E6 evidence.
+ * - `commit`: moves focus out of the editor and waits until the panel holds the query, the path that a click
+ *   at human speed takes. It shows that the panel keeps a committed query.
  */
-async function commitQuery(
+type Interaction = 'tap' | 'commit';
+
+async function afterTyping(
+  interaction: Interaction,
   panelEditPage: PanelEditPage,
   queryRow: Locator,
   editor: Locator,
   selectors: E2ESelectorGroups
 ): Promise<void> {
+  if (interaction === 'tap') {
+    return;
+  }
   await editor.locator('textarea').blur();
+  // "Kick start your query" renders only while the query is empty, so its disappearance shows the commit.
   await expect(
     panelEditPage.getByGrafanaSelector(selectors.components.QueryBuilder.queryPatterns, { root: queryRow })
   ).toBeHidden();
 }
 
-type EditorMode = 'Builder' | 'Code';
-
-async function selectMode(queryRow: Locator, mode: EditorMode): Promise<void> {
-  const radio = queryRow.getByRole('radio', { name: mode });
-  await radio.click();
-  await expect(radio).toBeChecked();
+function press(control: Locator, interaction: Interaction): Promise<void> {
+  return interaction === 'tap' ? control.tap() : control.click();
 }
 
 /**
@@ -156,13 +135,13 @@ async function selectMode(queryRow: Locator, mode: EditorMode): Promise<void> {
  * loses parts on the way still fails the test.
  */
 async function switchToBuilder(
-  page: Page,
+  { page, selectors }: Fixtures,
   panelEditPage: PanelEditPage,
   queryRow: Locator,
-  selectors: E2ESelectorGroups
+  interaction: Interaction
 ): Promise<void> {
   const radio = queryRow.getByRole('radio', { name: 'Builder' });
-  await radio.click();
+  await press(radio, interaction);
 
   const parseError = page.getByRole('dialog').filter({ hasText: 'Parsing error' });
   const metricSelect = panelEditPage.getByGrafanaSelector(
@@ -182,43 +161,161 @@ function builderPreview(queryRow: Locator): Locator {
   return queryRow.getByLabel('selector', { exact: true });
 }
 
-/** Matches a dashboard save on the legacy API and on the dashboard API that newer stacks use. */
-function isDashboardSave(response: Response, uid: string): boolean {
-  const { pathname } = new URL(response.url());
-  const method = response.request().method();
-  return (
-    (method === 'POST' && pathname.endsWith('/api/dashboards/db')) ||
-    (method === 'PUT' &&
-      new RegExp(`/apis/dashboard\\.grafana\\.app/[^/]+/namespaces/[^/]+/dashboards/${uid}$`).test(pathname))
+async function expectQueryKeptAfterReload(fixtures: Fixtures, interaction: Interaction): Promise<void> {
+  const { page, selectors } = fixtures;
+  const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+  const uid = await createPanelDashboard(page.request, dataSource);
+  const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
+
+  const expr = 'vector(1)';
+  await typeQuery(page, editor, expr);
+  await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
+
+  const saveResponse = page.waitForResponse((response) => isDashboardSave(response, uid));
+  await press(
+    panelEditPage.getByGrafanaSelector(selectors.components.NavToolbar.editDashboard.saveButton),
+    interaction
   );
+  await press(
+    panelEditPage.getByGrafanaSelector(selectors.components.Drawer.DashboardSaveDrawer.saveButton),
+    interaction
+  );
+  await expect(saveResponse).toBeOK();
+
+  await page.reload();
+
+  // The saved query keeps its editor mode, so the editor reopens in Code mode.
+  const reloadedRow = getQueryEditorRow(page, 'A');
+  await expect(reloadedRow.getByRole('radio', { name: 'Code' })).toBeChecked();
+  await expect(codeEditor(panelEditPage, reloadedRow, selectors).locator('textarea')).toHaveValue(expr);
 }
 
+async function expectQueryKeptAfterTabSwitch(fixtures: Fixtures, interaction: Interaction): Promise<void> {
+  const { page, selectors } = fixtures;
+  const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+  const uid = await createPanelDashboard(page.request, dataSource);
+  const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
+
+  const expr = 'vector(1)';
+  await typeQuery(page, editor, expr);
+  await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
+
+  const transformationsTab = panelEditPage.getByGrafanaSelector(selectors.components.Tab.title('Transformations'));
+  await press(transformationsTab, interaction);
+  await expect(transformationsTab).toHaveAttribute('aria-selected', 'true');
+  // The Transformations tab unmounts the query editor, so the query has to come back from the panel state.
+  await expect(queryRow).toBeHidden();
+
+  const queriesTab = panelEditPage.getByGrafanaSelector(selectors.components.Tab.title('Queries'));
+  await press(queriesTab, interaction);
+  await expect(queriesTab).toHaveAttribute('aria-selected', 'true');
+
+  await expect(queryRow.getByRole('radio', { name: 'Code' })).toBeChecked();
+  await expect(editor.locator('textarea')).toHaveValue(expr);
+}
+
+async function expectQueryKeptThroughInspector(fixtures: Fixtures, interaction: Interaction): Promise<void> {
+  const { page, selectors } = fixtures;
+  const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+  const uid = await createPanelDashboard(page.request, dataSource);
+  const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
+
+  const expr = 'vector(1)';
+  await typeQuery(page, editor, expr);
+  await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
+
+  await press(panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.queryInspectorButton), interaction);
+  const inspector = page.getByRole('dialog', { name: /^Inspect: / });
+  await expect(
+    panelEditPage.getByGrafanaSelector(selectors.components.PanelInspector.Query.content, { root: inspector })
+  ).toBeVisible();
+
+  // The inspector collects a request only when it runs the query itself. It then lists, per query, the
+  // query that the backend executed ("Expr: ..."). The `Query content` element wraps only the tab's
+  // description, so the assertion is scoped to the inspector drawer. The first queries after a cold PDC
+  // dial on Cloud can return no frames, so a check that fails runs the query again. Each attempt waits
+  // for its response, so a click never cancels a query in flight.
+  const refreshButton = panelEditPage.getByGrafanaSelector(selectors.components.PanelInspector.Query.refreshButton, {
+    root: inspector,
+  });
+  await expect(async () => {
+    const queryResponse = panelEditPage.waitForQueryDataResponse();
+    await refreshButton.click();
+    await expect(queryResponse).toBeOK();
+    await expect(inspector.getByText(`Expr: ${expr}`)).toBeVisible({ timeout: 5_000 });
+  }).toPass({ intervals: [1_000, 2_000, 4_000], timeout: isCloudRun ? 60_000 : 20_000 });
+
+  await panelEditPage.getByGrafanaSelector(selectors.components.Drawer.General.close, { root: inspector }).click();
+  await expect(inspector).toBeHidden();
+
+  await expect(queryRow.getByRole('radio', { name: 'Code' })).toBeChecked();
+  await expect(editor.locator('textarea')).toHaveValue(expr);
+}
+
+/** Types `expr` in code mode, switches to Builder, checks what the builder shows, and switches back. */
+async function expectQueryKeptThroughRoundTrip(
+  fixtures: Fixtures,
+  interaction: Interaction,
+  expr: string,
+  expectBuilder: (queryRow: Locator) => Promise<void>
+): Promise<void> {
+  const { page, selectors } = fixtures;
+  const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+  const uid = await createPanelDashboard(page.request, dataSource);
+  const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
+
+  await typeQuery(page, editor, expr);
+  await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
+
+  await switchToBuilder(fixtures, panelEditPage, queryRow, interaction);
+  await expect(
+    panelEditPage.getByGrafanaSelector(selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect, {
+      root: queryRow,
+    })
+  ).toHaveText('up');
+  await expectBuilder(queryRow);
+  await expect(builderPreview(queryRow)).toHaveText(expr);
+
+  await selectMode(queryRow, 'Code');
+  await expect(editor.locator('textarea')).toHaveValue(expr);
+}
+
+// A `sum by` aggregation written in code mode must render as a Sum by operation in the builder.
+const SUM_BY = 'sum by (job) (up)';
+async function expectSumBy(queryRow: Locator): Promise<void> {
+  const operation = queryRow.getByTestId('operations.0.wrapper');
+  await expect(operation).toContainText('Sum by');
+  await expect(operation).toContainText('job');
+}
+
+// A template variable as the `topk` parameter must survive the switch, with no parse error. `$topk` is the
+// dashboard's custom variable.
+const TOPK_VARIABLE = 'topk($topk, up)';
+async function expectTopkVariable(queryRow: Locator): Promise<void> {
+  const operation = queryRow.getByTestId('operations.0.wrapper');
+  await expect(operation).toContainText('Topk');
+  await expect(operation.getByRole('textbox')).toHaveValue('$topk');
+}
+
+/**
+ * A tap reaches the next control before the code editor commits the typed text on its deferred blur, so the
+ * query is lost: MonacoQueryField sends the text only on blur, and the mode switch, the tab switch and the
+ * save read the query from before it. The tests that hit this are expected to fail, so E6 doesn't report a
+ * pass while the bug exists. When the fix merges they pass, Playwright reports that as unexpected, and the
+ * markers come out.
+ */
+const QUERY_LOST_ON_TAP = 'The code editor loses a query that is followed straight away by a tap. Remove when fixed.';
+
 test.describe('Query persistence', () => {
-  // Every query here returns data without fixture data, so the tests run unchanged against the Cloud data source.
+  // The E6 evidence: after typing, each test taps the next control straight away.
+  test.use({ hasTouch: true });
 
   test(
     'keeps the query after saving the dashboard and reloading the page',
     { tag: '@E6.reload' },
     async ({ gotoPanelEditPage, page, selectors }) => {
-      const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-      const uid = await createDashboard(page.request, dataSource);
-      const { panelEditPage, queryRow, editor } = await openCodeEditor(gotoPanelEditPage, page, uid, selectors);
-
-      const expr = 'vector(1)';
-      await typeQuery(page, editor, expr);
-      await commitQuery(panelEditPage, queryRow, editor, selectors);
-
-      const saveResponse = page.waitForResponse((response) => isDashboardSave(response, uid));
-      await panelEditPage.getByGrafanaSelector(selectors.components.NavToolbar.editDashboard.saveButton).click();
-      await panelEditPage.getByGrafanaSelector(selectors.components.Drawer.DashboardSaveDrawer.saveButton).click();
-      await expect(saveResponse).toBeOK();
-
-      await page.reload();
-
-      // The saved query keeps its editor mode, so the editor reopens in Code mode.
-      const reloadedRow = getQueryEditorRow(page, 'A');
-      await expect(reloadedRow.getByRole('radio', { name: 'Code' })).toBeChecked();
-      await expect(codeEditor(panelEditPage, reloadedRow, selectors).locator('textarea')).toHaveValue(expr);
+      test.fail(true, QUERY_LOST_ON_TAP);
+      await expectQueryKeptAfterReload({ gotoPanelEditPage, page, selectors }, 'tap');
     }
   );
 
@@ -226,26 +323,8 @@ test.describe('Query persistence', () => {
     'keeps the query after switching to another panel editor tab and back',
     { tag: '@E6.tab-switch' },
     async ({ gotoPanelEditPage, page, selectors }) => {
-      const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-      const uid = await createDashboard(page.request, dataSource);
-      const { panelEditPage, queryRow, editor } = await openCodeEditor(gotoPanelEditPage, page, uid, selectors);
-
-      const expr = 'vector(1)';
-      await typeQuery(page, editor, expr);
-      await commitQuery(panelEditPage, queryRow, editor, selectors);
-
-      const transformationsTab = panelEditPage.getByGrafanaSelector(selectors.components.Tab.title('Transformations'));
-      await transformationsTab.click();
-      await expect(transformationsTab).toHaveAttribute('aria-selected', 'true');
-      // The Transformations tab unmounts the query editor, so the query has to come back from the panel state.
-      await expect(queryRow).toBeHidden();
-
-      const queriesTab = panelEditPage.getByGrafanaSelector(selectors.components.Tab.title('Queries'));
-      await queriesTab.click();
-      await expect(queriesTab).toHaveAttribute('aria-selected', 'true');
-
-      await expect(queryRow.getByRole('radio', { name: 'Code' })).toBeChecked();
-      await expect(editor.locator('textarea')).toHaveValue(expr);
+      test.fail(true, QUERY_LOST_ON_TAP);
+      await expectQueryKeptAfterTabSwitch({ gotoPanelEditPage, page, selectors }, 'tap');
     }
   );
 
@@ -253,134 +332,65 @@ test.describe('Query persistence', () => {
     'shows the query in Query Inspector and keeps it after closing the inspector',
     { tag: '@E6.inspector' },
     async ({ gotoPanelEditPage, page, selectors }) => {
-      const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-      const uid = await createDashboard(page.request, dataSource);
-      const { panelEditPage, queryRow, editor } = await openCodeEditor(gotoPanelEditPage, page, uid, selectors);
-
-      const expr = 'vector(1)';
-      await typeQuery(page, editor, expr);
-      await commitQuery(panelEditPage, queryRow, editor, selectors);
-
-      await panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.queryInspectorButton).click();
-      const inspector = page.getByRole('dialog', { name: /^Inspect: / });
-      await expect(
-        panelEditPage.getByGrafanaSelector(selectors.components.PanelInspector.Query.content, { root: inspector })
-      ).toBeVisible();
-
-      // The inspector collects a request only when it runs the query itself. It then lists, per query, the
-      // query that the backend executed ("Expr: ..."). The `Query content` element wraps only the tab's
-      // description, so the assertion is scoped to the inspector drawer. The first queries after a cold PDC
-      // dial on Cloud can return no frames, so a check that fails runs the query again. Each attempt waits
-      // for its response, so a click never cancels a query in flight.
-      const refreshButton = panelEditPage.getByGrafanaSelector(
-        selectors.components.PanelInspector.Query.refreshButton,
-        {
-          root: inspector,
-        }
-      );
-      await expect(async () => {
-        const queryResponse = panelEditPage.waitForQueryDataResponse();
-        await refreshButton.click();
-        await expect(queryResponse).toBeOK();
-        await expect(inspector.getByText(`Expr: ${expr}`)).toBeVisible({ timeout: 5_000 });
-      }).toPass({ intervals: [1_000, 2_000, 4_000], timeout: isCloudRun ? 60_000 : 20_000 });
-
-      await panelEditPage.getByGrafanaSelector(selectors.components.Drawer.General.close, { root: inspector }).click();
-      await expect(inspector).toBeHidden();
-
-      await expect(queryRow.getByRole('radio', { name: 'Code' })).toBeChecked();
-      await expect(editor.locator('textarea')).toHaveValue(expr);
+      await expectQueryKeptThroughInspector({ gotoPanelEditPage, page, selectors }, 'tap');
     }
   );
 
   test.describe('code and builder round-trip', { tag: '@E6.round-trip' }, () => {
     test('keeps a query that the builder can represent', async ({ gotoPanelEditPage, page, selectors }) => {
-      const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-      const uid = await createDashboard(page.request, dataSource);
-      const { panelEditPage, queryRow, editor } = await openCodeEditor(gotoPanelEditPage, page, uid, selectors);
-
-      // A `sum by` aggregation written in code mode must render as a Sum by operation in the builder.
-      const expr = 'sum by (job) (up)';
-      await typeQuery(page, editor, expr);
-      await commitQuery(panelEditPage, queryRow, editor, selectors);
-
-      await switchToBuilder(page, panelEditPage, queryRow, selectors);
-      await expect(
-        panelEditPage.getByGrafanaSelector(
-          selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect,
-          {
-            root: queryRow,
-          }
-        )
-      ).toHaveText('up');
-      const operation = queryRow.getByTestId('operations.0.wrapper');
-      await expect(operation).toContainText('Sum by');
-      await expect(operation).toContainText('job');
-      await expect(builderPreview(queryRow)).toHaveText(expr);
-
-      await selectMode(queryRow, 'Code');
-      await expect(editor.locator('textarea')).toHaveValue(expr);
+      test.fail(true, QUERY_LOST_ON_TAP);
+      await expectQueryKeptThroughRoundTrip({ gotoPanelEditPage, page, selectors }, 'tap', SUM_BY, expectSumBy);
     });
 
     test('keeps a query that contains a template variable', async ({ gotoPanelEditPage, page, selectors }) => {
-      const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-      const uid = await createDashboard(page.request, dataSource);
-      const { panelEditPage, queryRow, editor } = await openCodeEditor(gotoPanelEditPage, page, uid, selectors);
-
-      // Switching code to builder on a query with a template variable as the `topk` parameter must keep
-      // the query, with no parse error. `$topk` is the dashboard's custom variable.
-      const expr = 'topk($topk, up)';
-      await typeQuery(page, editor, expr);
-      await commitQuery(panelEditPage, queryRow, editor, selectors);
-
-      await switchToBuilder(page, panelEditPage, queryRow, selectors);
-      await expect(
-        panelEditPage.getByGrafanaSelector(
-          selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect,
-          {
-            root: queryRow,
-          }
-        )
-      ).toHaveText('up');
-      const operation = queryRow.getByTestId('operations.0.wrapper');
-      await expect(operation).toContainText('Topk');
-      await expect(operation.getByRole('textbox')).toHaveValue('$topk');
-      await expect(builderPreview(queryRow)).toHaveText(expr);
-
-      await selectMode(queryRow, 'Code');
-      await expect(editor.locator('textarea')).toHaveValue(expr);
+      test.fail(true, QUERY_LOST_ON_TAP);
+      await expectQueryKeptThroughRoundTrip(
+        { gotoPanelEditPage, page, selectors },
+        'tap',
+        TOPK_VARIABLE,
+        expectTopkVariable
+      );
     });
   });
 });
 
-test.describe('Query persistence on a touch device', () => {
-  test.use({ hasTouch: true });
-
-  // Reproduces the commit race that `commitQuery` works around. A tap fires mousedown, mouseup and click
-  // together, so the mode switch reads the query before Monaco's deferred blur commits the typed text, and
-  // Builder opens on an empty query without a message. Untagged: it is a bug report, not evidence for E6.
-  test('keeps a typed query when Builder is tapped straight from the code editor', async ({
+// The same steps after the editor commits the query. They show that the panel keeps a committed query,
+// separately from the commit bug. Untagged: the tagged tests above are the E6 evidence.
+test.describe('Query persistence after the editor commits', () => {
+  test('keeps the query after saving the dashboard and reloading the page', async ({
     gotoPanelEditPage,
     page,
     selectors,
   }) => {
-    test.fail(
-      true,
-      'Code mode commits the query on a deferred Monaco blur, and the mode switch spreads the stale query, ' +
-        'so a tap on Builder empties the query. Remove this marker when the fix merges.'
+    await expectQueryKeptAfterReload({ gotoPanelEditPage, page, selectors }, 'commit');
+  });
+
+  test('keeps the query after switching to another panel editor tab and back', async ({
+    gotoPanelEditPage,
+    page,
+    selectors,
+  }) => {
+    await expectQueryKeptAfterTabSwitch({ gotoPanelEditPage, page, selectors }, 'commit');
+  });
+
+  test('shows the query in Query Inspector and keeps it after closing the inspector', async ({
+    gotoPanelEditPage,
+    page,
+    selectors,
+  }) => {
+    await expectQueryKeptThroughInspector({ gotoPanelEditPage, page, selectors }, 'commit');
+  });
+
+  test('keeps a query that the builder can represent', async ({ gotoPanelEditPage, page, selectors }) => {
+    await expectQueryKeptThroughRoundTrip({ gotoPanelEditPage, page, selectors }, 'commit', SUM_BY, expectSumBy);
+  });
+
+  test('keeps a query that contains a template variable', async ({ gotoPanelEditPage, page, selectors }) => {
+    await expectQueryKeptThroughRoundTrip(
+      { gotoPanelEditPage, page, selectors },
+      'commit',
+      TOPK_VARIABLE,
+      expectTopkVariable
     );
-
-    const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-    const uid = await createDashboard(page.request, dataSource);
-    const { queryRow, editor } = await openCodeEditor(gotoPanelEditPage, page, uid, selectors);
-
-    const expr = 'topk($topk, up)';
-    await typeQuery(page, editor, expr);
-
-    const builderRadio = queryRow.getByRole('radio', { name: 'Builder' });
-    await builderRadio.tap();
-    await expect(builderRadio).toBeChecked();
-    // The first sign of the bug: the builder preview renders nothing because the query is empty.
-    await expect(builderPreview(queryRow)).toHaveText(expr);
   });
 });

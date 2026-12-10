@@ -3,6 +3,7 @@ import { expect, test } from '@grafana/plugin-e2e';
 import { type Locator, type Page } from '@playwright/test';
 
 import { DS_INSTANCE_URL, isCloudRun, isHealthCheckUrl, resolveDataSource, unreachableUrl } from './env';
+import { isDataSourceSaveUrl } from './helpers';
 
 const PLUGIN_TYPE = 'prometheus';
 // The provisioned data source that points straight at Prometheus, without the gzip proxy.
@@ -79,6 +80,22 @@ test.describe('Config editor', () => {
       { tag: ['@E1.health-pass', '@E3.backend'] },
       async ({ gotoDataSourceConfigPage, page }) => {
         const dataSource = await resolveDataSource(page.request, LOCAL_DATA_SOURCE);
+        const storedVersion = async () =>
+          (await (await page.request.get(`/api/datasources/uid/${dataSource.uid}`)).json()).version;
+        const versionBefore = await storedVersion();
+
+        // When the data source is editable, the button saves before it tests, and on Cloud this is the
+        // instance's shared data source. The test needs only the health check, so it answers the save with
+        // the stored settings and writes nothing. The health check itself still reaches the backend.
+        await page.route(
+          (url) => isDataSourceSaveUrl(url.href, dataSource.uid),
+          async (route) => {
+            if (route.request().method() !== 'PUT') {
+              return route.fallback();
+            }
+            await route.fulfill({ response: await page.request.get(route.request().url()) });
+          }
+        );
         await gotoDataSourceConfigPage(dataSource.uid);
 
         // A provisioned data source shows "Test" when it isn't editable and "Save & test" when it is.
@@ -96,6 +113,7 @@ test.describe('Config editor', () => {
         }).toPass({ intervals: [1_000, 2_000, 4_000, 8_000], timeout: isCloudRun ? 60_000 : 20_000 });
 
         await expect(page.getByText('Successfully queried the Prometheus API.')).toBeVisible();
+        expect(await storedVersion(), 'the test saved the data source').toBe(versionBefore);
       }
     );
 
@@ -120,9 +138,26 @@ test.describe('Config editor', () => {
       { tag: '@E1.health-fail-unreachable' },
       async ({ createDataSourceConfigPage, page }) => {
         const configPage = await createDataSourceConfigPage({ type: PLUGIN_TYPE });
-        await getDataSourceConnectionUrlInput(page).fill(unreachableUrl());
+        const url = unreachableUrl();
+        await getDataSourceConnectionUrlInput(page).fill(url);
 
+        // The message is read inside the predicate, while the response is live.
+        let message = '';
+        const healthResponse = page.waitForResponse(async (response) => {
+          if (!isHealthCheckUrl(response.url(), configPage.datasource.uid)) {
+            return false;
+          }
+          message = (await response.json().catch(() => null))?.message ?? '';
+          return true;
+        });
         await expect(configPage.saveAndTest()).not.toBeOK();
+        await healthResponse;
+
+        // The failure must be the connection to this URL, not another configuration error.
+        expect(message).toContain(new URL(url).host);
+        expect(message).toMatch(
+          /connection refused|no such host|i\/o timeout|network is unreachable|context deadline exceeded/i
+        );
         await expect(configPage).toHaveAlert('error');
       }
     );

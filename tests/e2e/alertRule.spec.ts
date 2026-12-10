@@ -2,6 +2,7 @@ import { DashboardPage, type E2ESelectorGroups, expect, test } from '@grafana/pl
 import { type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource } from './env';
+import { isDataQueryUrl } from './helpers';
 
 // vector(1) needs no scraped data, so its values don't depend on the backend or on when the query runs.
 const QUERY = 'vector(1)';
@@ -54,12 +55,6 @@ type QueryResult = { status?: number; error?: string; frames?: DataFrameJSON[] }
 type QueryDataBody = { results?: Record<string, QueryResult> };
 
 type PanelCapture = { request: PanelQueryRequest; status: number; body?: QueryDataBody };
-
-/** Matches a data query on /api/ds/query and on the query service path that Cloud stacks use. */
-function isDataQueryUrl(url: string): boolean {
-  const { pathname } = new URL(url);
-  return pathname.endsWith('/api/ds/query') || /\/apis\/[^/]+\/[^/]+\/namespaces\/[^/]+\/query$/.test(pathname);
-}
 
 /** The options that decide what a Prometheus range query returns. A missing format means time series. */
 function queryOptions(query: QueryModel | undefined, rangeMs: number) {

@@ -2,6 +2,7 @@ import { expect, test } from '@grafana/plugin-e2e';
 import { type Response } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource } from './env';
+import { sentQuery } from './helpers';
 
 /**
  * vector(1) returns a sample of 1 at every step of any time range, so it needs no scraped or fixture
@@ -28,10 +29,7 @@ type QueryDataBody = {
  * than the first data request after the click.
  */
 function isAnnotationQueryResponse(response: Response, uid: string): boolean {
-  const queries: Array<{ expr?: string; datasource?: { uid?: string } }> | undefined = response
-    .request()
-    .postDataJSON()?.queries;
-  return Boolean(queries?.some((query) => query.expr === ANNOTATION_EXPR && query.datasource?.uid === uid));
+  return sentQuery(response.request(), uid, ANNOTATION_REF_ID)?.expr === ANNOTATION_EXPR;
 }
 
 test.describe('Annotations', () => {

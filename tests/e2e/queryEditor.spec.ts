@@ -1,20 +1,8 @@
-import { type ExplorePage, expect, test } from '@grafana/plugin-e2e';
-import { type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@grafana/plugin-e2e';
+import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource, type ResolvedDataSource } from './env';
-
-// Grafana 13 migrated query editor row selectors from aria-label to data-testid
-// (https://github.com/grafana/grafana/pull/121784). This helper matches both so tests work across versions
-// until @grafana/plugin-e2e ships a fix and this repo upgrades.
-function getQueryEditorRow(page: Page, refId: string): Locator {
-  return page.locator('[data-testid="data-testid Query editor row"], [aria-label="Query editor row"]').filter({
-    has: page.locator(
-      `[data-testid="data-testid Query editor row title ${refId}"], [aria-label="Query editor row title ${refId}"]`
-    ),
-  });
-}
-
-type EditorMode = 'Builder' | 'Code';
+import { type EditorMode, getQueryEditorRow, selectMode, sentQuery, waitForQueryData } from './helpers';
 
 /** Encodes the data source, one range query and a relative time range into the Explore `panes` parameter. */
 function exploreUrl(dataSource: ResolvedDataSource, expr: string, editorMode: EditorMode): string {
@@ -38,13 +26,14 @@ function exploreUrl(dataSource: ResolvedDataSource, expr: string, editorMode: Ed
 }
 
 /**
- * Selects an editor mode. The Explore URL doesn't reliably restore the mode, so a test always clicks
- * the radio button and waits for it to be checked.
+ * Returns the metric names that have samples in the last 15 minutes, through the plugin's resource route.
+ * The Cloud data source isn't provisioned by this repository, so the tests ask it what it holds.
  */
-async function selectMode(queryRow: Locator, mode: EditorMode): Promise<void> {
-  const radio = queryRow.getByRole('radio', { name: mode });
-  await radio.click();
-  await expect(radio).toBeChecked();
+async function recentMetricNames(api: APIRequestContext, uid: string): Promise<string[]> {
+  const start = Math.floor(Date.now() / 1000) - 15 * 60;
+  const response = await api.get(`/api/datasources/uid/${uid}/resources/api/v1/label/__name__/values?start=${start}`);
+  expect(response.ok(), `Listing metric names failed: HTTP ${response.status()}`).toBe(true);
+  return (await response.json()).data ?? [];
 }
 
 type QueryDataBody = {
@@ -58,26 +47,32 @@ type QueryDataBody = {
 };
 
 /**
- * Opens Explore on the query, selects the mode and asserts that refId A returned a non-empty time
- * series frame. The response wait matches /api/ds/query and the query service path on Cloud stacks,
- * and reads the body while the response is live.
+ * Opens Explore on the query, selects the mode and asserts that refId A returned a time series frame
+ * with numbers in it, every one equal to `expectedValue` when given.
  *
  * The query runs when the page loads, so the wait is registered before the navigation. Clicking "Run
- * query" while that query is in flight would cancel it instead. The first queries after a cold PDC
- * dial on Cloud can return no frames, so a failed check reruns the query with backoff.
+ * query" while that query is in flight would cancel it instead. The wait matches the query by its
+ * request, whatever the response status, so a failed response fails the attempt rather than leaving it
+ * waiting. The first queries after a cold PDC dial on Cloud can fail or return no frames, so a failed
+ * check runs the query again with backoff.
  */
 async function expectQueryReturnsTimeSeries(
   page: Page,
-  explorePage: ExplorePage,
+  dataSource: ResolvedDataSource,
   url: string,
   mode: EditorMode,
-  runButton: Locator
+  runButton: Locator,
+  expectedValue?: number
 ): Promise<void> {
   let firstAttempt = true;
   await expect(async () => {
-    const bodyPromise = explorePage.waitForQueryDataResponseWithBody<QueryDataBody>((response, body) =>
-      Boolean(response.ok() && body?.results?.A)
+    const wait = waitForQueryData<QueryDataBody>(
+      page,
+      (request) => sentQuery(request, dataSource.uid) !== undefined,
+      isCloudRun ? 15_000 : 10_000
     );
+    // A failed navigation leaves the wait unawaited, and its later timeout must not be an unhandled rejection.
+    wait.catch(() => undefined);
     if (firstAttempt) {
       firstAttempt = false;
       await page.goto(url);
@@ -85,16 +80,30 @@ async function expectQueryReturnsTimeSeries(
     } else {
       await runButton.click();
     }
-    const { body } = await bodyPromise;
+    const { response, body } = await wait;
     const result = body?.results?.A;
-    const frame = result?.frames?.[0];
+    expect(response.ok(), `the query failed: HTTP ${response.status()}${result?.error ? ` ${result.error}` : ''}`).toBe(
+      true
+    );
 
+    const frame = result?.frames?.[0];
     expect(frame, `refId A returned no frame${result?.error ? `: ${result.error}` : ''}`).toBeDefined();
     // The value field is named after the series' metric (`up`), or `Value` when it has none
     // (`vector(1)`), so assert on the field types.
     expect(frame?.schema?.fields?.map(({ type }) => type)).toEqual(['time', 'number']);
     expect(frame?.schema?.fields?.[0]?.name).toBe('Time');
-    expect(frame?.data?.values?.[0]?.length ?? 0).toBeGreaterThan(0);
+
+    const [times = [], values = []] = frame?.data?.values ?? [];
+    expect(times.length, 'the frame has no samples').toBeGreaterThan(0);
+    expect(values, 'the value field has a value for every timestamp').toHaveLength(times.length);
+    const numbers = values.filter((value) => typeof value === 'number' && Number.isFinite(value));
+    expect(numbers.length, 'the value field holds no number').toBeGreaterThan(0);
+    if (expectedValue !== undefined) {
+      expect(
+        values.every((value) => value === expectedValue),
+        `every value is ${expectedValue}`
+      ).toBe(true);
+    }
   }).toPass({ intervals: [1_000, 2_000, 4_000, 8_000], timeout: isCloudRun ? 60_000 : 20_000 });
 }
 
@@ -129,6 +138,10 @@ test.describe('Query editor', () => {
       { tag: '@E2.builder.input' },
       async ({ explorePage, page, selectors }) => {
         const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+        expect(
+          await recentMetricNames(page.request, dataSource.uid),
+          'This test types `up`, so the data source must have recent `up` samples'
+        ).toContain('up');
         await explorePage.datasource.set(dataSource.name);
 
         const queryRow = getQueryEditorRow(page, 'A');
@@ -151,12 +164,16 @@ test.describe('Query editor', () => {
 
     test('returns data for a metric', { tag: '@E2.builder.data' }, async ({ explorePage, page, selectors }) => {
       const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+      // The builder needs a metric. Use `up` when the data source has recent samples of it, else any
+      // metric that it has.
+      const names = await recentMetricNames(page.request, dataSource.uid);
+      expect(names.length, 'The data source has no metric with recent samples').toBeGreaterThan(0);
+      const metric = names.includes('up') ? 'up' : names[0];
 
-      // `up` is scraped on every Prometheus, locally within seconds of startup.
       await expectQueryReturnsTimeSeries(
         page,
-        explorePage,
-        exploreUrl(dataSource, 'up', 'Builder'),
+        dataSource,
+        exploreUrl(dataSource, metric, 'Builder'),
         'Builder',
         explorePage.getByGrafanaSelector(selectors.components.RefreshPicker.runButtonV2)
       );
@@ -164,7 +181,7 @@ test.describe('Query editor', () => {
         getQueryEditorRow(page, 'A').getByTestId(
           selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect
         )
-      ).toHaveText('up');
+      ).toHaveText(metric);
     });
   });
 
@@ -185,26 +202,42 @@ test.describe('Query editor', () => {
 
         // Monaco needs keyboard input. Its textarea holds the line under the cursor, so a one-line query
         // can be asserted on its value. The editor is the element with the `code` role: Monaco adds a
-        // second `.monaco-editor` element for its rename widget.
+        // second `.monaco-editor` element for its rename widget. Keystrokes that land outside the editor
+        // would set off Grafana's keyboard shortcuts, so the focus is checked first.
+        const expr = 'up == 1';
         const editor = queryField.getByRole('code');
+        const textarea = editor.locator('textarea');
         await editor.click();
+        await expect(textarea).toBeFocused();
         await page.keyboard.press('ControlOrMeta+a');
-        await page.keyboard.type('up == 1');
+        await page.keyboard.type(expr);
+        await expect(textarea).toHaveValue(expr);
 
-        await expect(editor.locator('textarea')).toHaveValue('up == 1');
+        // The editor sends its text to the query only when it loses focus. Running the query shows that
+        // the typed text reached it.
+        await textarea.blur();
+        const runButton = explorePage.getByGrafanaSelector(selectors.components.RefreshPicker.runButtonV2);
+        await expect(async () => {
+          const wait = waitForQueryData(page, (request) => sentQuery(request, dataSource.uid)?.expr === expr, 5_000);
+          wait.catch(() => undefined);
+          await runButton.click();
+          await wait;
+        }).toPass({ intervals: [500, 1_000, 2_000], timeout: isCloudRun ? 60_000 : 20_000 });
       }
     );
 
     test('returns data for a query', { tag: '@E2.code.data' }, async ({ explorePage, page, selectors }) => {
       const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
 
-      // vector(1) needs no scraped data, so the result doesn't depend on what the backend holds.
+      // vector(1) needs no scraped data, so the result doesn't depend on what the backend holds, and
+      // every sample is 1.
       await expectQueryReturnsTimeSeries(
         page,
-        explorePage,
+        dataSource,
         exploreUrl(dataSource, 'vector(1)', 'Code'),
         'Code',
-        explorePage.getByGrafanaSelector(selectors.components.RefreshPicker.runButtonV2)
+        explorePage.getByGrafanaSelector(selectors.components.RefreshPicker.runButtonV2),
+        1
       );
     });
   });

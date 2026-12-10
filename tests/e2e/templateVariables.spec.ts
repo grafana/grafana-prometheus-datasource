@@ -1,7 +1,8 @@
 import { DashboardPage, expect, type PluginTestCtx, test, type VariableEditPage } from '@grafana/plugin-e2e';
-import { type APIRequestContext, type Page, type Request, type Response, type TestInfo } from '@playwright/test';
+import { type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource, type ResolvedDataSource } from './env';
+import { createDashboard, deleteCreatedDashboards, isDashboardSave, sentQuery } from './helpers';
 
 // The provisioned data source that points straight at Prometheus, without the gzip proxy.
 const LOCAL_DATA_SOURCE = 'prometheus-direct';
@@ -27,50 +28,6 @@ type QueryDataBody = {
     { error?: string; frames?: Array<{ schema?: { meta?: { executedQueryString?: string } } }> }
   >;
 };
-
-type SentQuery = { refId: string; expr?: string; datasource?: { uid?: string } };
-
-// Dashboards that the current test created. afterEach deletes them, because the Cloud instance is shared.
-let createdDashboardUids: string[] = [];
-
-/** Saves a dashboard through the API, with a unique uid and title, and registers it for cleanup. */
-async function createDashboard(
-  request: APIRequestContext,
-  testInfo: TestInfo,
-  dashboard: Record<string, unknown>
-): Promise<string> {
-  const uid = `e4-prom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  const response = await request.post('/api/dashboards/db', {
-    data: {
-      dashboard: { ...dashboard, uid, title: `E4 ${testInfo.title} ${uid}`, schemaVersion: 41 },
-      overwrite: false,
-    },
-  });
-  expect(response.ok(), `Creating dashboard ${uid} failed: HTTP ${response.status()} ${await response.text()}`).toBe(
-    true
-  );
-  createdDashboardUids.push(uid);
-  return uid;
-}
-
-/** Matches the save request on both the legacy route and the dashboard API route that Grafana 12+ uses. */
-function isDashboardSave(uid: string): (response: Response) => boolean {
-  const appPlatformRoute = new RegExp(`/apis/dashboard\\.grafana\\.app/[^/]+/namespaces/[^/]+/dashboards/${uid}$`);
-  return (response) => {
-    const method = response.request().method();
-    if (method !== 'POST' && method !== 'PUT') {
-      return false;
-    }
-    const { pathname } = new URL(response.url());
-    return pathname.endsWith('/api/dashboards/db') || appPlatformRoute.test(pathname);
-  };
-}
-
-/** Returns the query for refId A on the data source from the body of a query request. */
-function sentQuery(request: Request, dataSourceUid: string): SentQuery | undefined {
-  const body: { queries?: SentQuery[] } | null = request.postDataJSON();
-  return body?.queries?.find((query) => query.refId === 'A' && query.datasource?.uid === dataSourceUid);
-}
 
 async function selectQueryType(page: Page, label: string): Promise<void> {
   await page.getByRole('combobox', { name: 'Query type', exact: true }).click();
@@ -114,7 +71,9 @@ async function expectInterpolatedQuery(
   expectedExpr: string
 ): Promise<void> {
   const datasource = { type: 'prometheus', uid: dataSource.uid };
-  const uid = await createDashboard(ctx.page.request, ctx.testInfo, {
+  const uid = await createDashboard(ctx.page.request, 'e4', {
+    title: `E4 ${ctx.testInfo.title}`,
+    schemaVersion: 41,
     templating: { list: [variable] },
     panels: [
       {
@@ -153,15 +112,7 @@ async function expectInterpolatedQuery(
 
 test.describe('Template variables', () => {
   test.afterEach(async ({ page }) => {
-    const uids = createdDashboardUids;
-    createdDashboardUids = [];
-    for (const uid of uids) {
-      const response = await page.request.delete(`/api/dashboards/uid/${uid}`);
-      expect(
-        response.ok() || response.status() === 404,
-        `Deleting dashboard ${uid} failed: HTTP ${response.status()}`
-      ).toBe(true);
-    }
+    await deleteCreatedDashboards(page.request);
   });
 
   test(
@@ -189,7 +140,9 @@ test.describe('Template variables', () => {
       const dataSource = await resolveDataSource(page.request, LOCAL_DATA_SOURCE);
       // A saved dashboard with an empty query variable on the data source. VariablePage.clickAddNew()
       // looks for the "New variable" button, which a saved dashboard without variables doesn't show.
-      const uid = await createDashboard(page.request, testInfo, {
+      const uid = await createDashboard(page.request, 'e4', {
+        title: `E4 ${testInfo.title}`,
+        schemaVersion: 41,
         templating: {
           list: [
             { type: 'query', name: 'e4persist', datasource: { type: 'prometheus', uid: dataSource.uid }, refresh: 1 },
@@ -200,7 +153,7 @@ test.describe('Template variables', () => {
 
       await enterQueryResultQuery(variableEditPage, page, selectors, VARIABLE_QUERY);
 
-      const saveResponse = page.waitForResponse(isDashboardSave(uid));
+      const saveResponse = page.waitForResponse((response) => isDashboardSave(response, uid));
       await variableEditPage.getByGrafanaSelector(selectors.components.NavToolbar.editDashboard.saveButton).click();
       await variableEditPage.getByGrafanaSelector(selectors.components.Drawer.DashboardSaveDrawer.saveButton).click();
       const saved = await saveResponse;
