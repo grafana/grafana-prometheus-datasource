@@ -4,6 +4,10 @@ import { dirname } from 'node:path';
 
 const pluginE2eAuth = `${dirname(require.resolve('@grafana/plugin-e2e'))}/auth`;
 
+// The nightly Cloud run (.github/workflows/cron.yml) sets GRAFANA_URL. Each test there opens a fresh
+// browser context against a shared, contended instance, so it gets higher polling ceilings and one worker.
+const isCloudRun = !!process.env.GRAFANA_URL;
+
 /**
  * Read environment variables from file.
  * https://github.com/motdotla/dotenv
@@ -21,6 +25,11 @@ export default defineConfig<PluginOptions>({
   forbidOnly: !!process.env.CI,
   /* Retry on CI only */
   retries: process.env.CI ? 2 : 0,
+  /* Opt out of parallel tests on the shared Cloud instance. */
+  workers: isCloudRun ? 1 : undefined,
+  /* Polling ceilings, not sleeps: a fast run is unaffected. */
+  timeout: isCloudRun ? 90_000 : 30_000,
+  expect: { timeout: isCloudRun ? 30_000 : 5_000 },
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
   reporter: 'html',
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
@@ -45,7 +54,8 @@ export default defineConfig<PluginOptions>({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
-        storageState: 'playwright/.auth/admin.json',
+        // On Cloud the administrator isn't always `admin`. Bench provides it as GRAFANA_ADMIN_USER.
+        storageState: `playwright/.auth/${process.env.GRAFANA_ADMIN_USER || 'admin'}.json`,
       },
       dependencies: ['auth'],
     },

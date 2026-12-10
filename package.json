@@ -14,6 +14,7 @@
     "lint": "eslint --cache . && npm run lint --workspace=@grafana/prometheus",
     "lint:fix": "eslint --cache --fix . && prettier --write --list-different . && npm run lint:fix --workspace=@grafana/prometheus",
     "e2e": "playwright test",
+    "e2e:cloud": "playwright test --grep-invert @quarantine",
     "server": "docker compose up --build",
     "server:random-data": "docker compose -f docker-compose.yaml -f devenv/compose/docker-compose.random-data.yaml up --build",
     "server:high-cardinality": "docker compose -f docker-compose.yaml -f devenv/compose/docker-compose.high-cardinality.yaml up --build",

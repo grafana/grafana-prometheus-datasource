@@ -1,6 +1,8 @@
 import { expect, test } from '@grafana/plugin-e2e';
 import { type ConsoleMessage, type Page } from '@playwright/test';
 
+import { resolveDataSource } from './env';
+
 const PLUGIN_TYPE = 'prometheus';
 
 const FORBIDDEN_PATTERNS: RegExp[] = [
@@ -59,7 +61,8 @@ test.describe('i18n initialization', () => {
     async ({ explorePage, page }) => {
       const captured = attachCapture(page);
 
-      await explorePage.datasource.set('prometheus-gzip');
+      const dataSource = await resolveDataSource(page.request, 'prometheus-gzip');
+      await explorePage.datasource.set(dataSource.name);
 
       await expect(
         page.locator('[data-testid="data-testid Query editor row"], [aria-label="Query editor row"]')
