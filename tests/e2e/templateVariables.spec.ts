@@ -2,7 +2,14 @@ import { DashboardPage, expect, type PluginTestCtx, test, type VariableEditPage 
 import { type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource, type ResolvedDataSource } from './env';
-import { createDashboard, deleteCreatedDashboards, isDashboardSave, sentQuery } from './helpers';
+import {
+  createDashboard,
+  deleteCreatedDashboards,
+  deleteRemainingDashboards,
+  isDashboardSave,
+  sentQuery,
+  waitForQueryData,
+} from './helpers';
 
 // The provisioned data source that points straight at Prometheus, without the gzip proxy.
 const LOCAL_DATA_SOURCE = 'prometheus-direct';
@@ -91,9 +98,12 @@ async function expectInterpolatedQuery(
 
   let firstAttempt = true;
   await expect(async () => {
-    const responsePromise = dashboardPage.waitForQueryDataResponseWithBody<QueryDataBody>((response) =>
-      Boolean(sentQuery(response.request(), dataSource.uid))
+    const responsePromise = waitForQueryData<QueryDataBody>(
+      ctx.page,
+      (request) => sentQuery(request, dataSource.uid) !== undefined,
+      isCloudRun ? 15_000 : 10_000
     );
+    responsePromise.catch(() => undefined);
     if (firstAttempt) {
       firstAttempt = false;
       await dashboardPage.goto();
@@ -113,6 +123,10 @@ async function expectInterpolatedQuery(
 test.describe('Template variables', () => {
   test.afterEach(async ({ page }) => {
     await deleteCreatedDashboards(page.request);
+  });
+
+  test.afterAll(async ({ playwright }, testInfo) => {
+    await deleteRemainingDashboards(playwright, testInfo);
   });
 
   test(

@@ -2,7 +2,14 @@ import { expect, test } from '@grafana/plugin-e2e';
 import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource, type ResolvedDataSource } from './env';
-import { type EditorMode, getQueryEditorRow, selectMode, sentQuery, waitForQueryData } from './helpers';
+import {
+  type EditorMode,
+  getQueryEditorRow,
+  selectMode,
+  sentQuery,
+  typeIntoCodeEditor,
+  waitForQueryData,
+} from './helpers';
 
 /** Encodes the data source, one range query and a relative time range into the Explore `panes` parameter. */
 function exploreUrl(dataSource: ResolvedDataSource, expr: string, editorMode: EditorMode): string {
@@ -34,6 +41,19 @@ async function recentMetricNames(api: APIRequestContext, uid: string): Promise<s
   const response = await api.get(`/api/datasources/uid/${uid}/resources/api/v1/label/__name__/values?start=${start}`);
   expect(response.ok(), `Listing metric names failed: HTTP ${response.status()}`).toBe(true);
   return (await response.json()).data ?? [];
+}
+
+/**
+ * Picks the metric for the exact-match test: `up` when the data source has it, otherwise the shortest
+ * name that other metric names contain, so that the exact match has competitors that sort ahead of it.
+ */
+function exactMatchMetric(names: string[]): string {
+  expect(names.length, 'The data source has no metric with recent samples').toBeGreaterThan(0);
+  if (names.includes('up')) {
+    return 'up';
+  }
+  const contained = names.filter((name) => names.some((other) => other !== name && other.includes(name)));
+  return [...(contained.length > 0 ? contained : names)].sort((a, b) => a.length - b.length)[0];
 }
 
 type QueryDataBody = {
@@ -120,45 +140,46 @@ test.describe('Query editor', () => {
   });
 
   test.describe('Builder mode', () => {
-    test('shows the metric select', { tag: '@E2.builder.render' }, async ({ explorePage, page, selectors }) => {
-      const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-      await explorePage.datasource.set(dataSource.name);
+    test(
+      'shows the metric select',
+      { tag: ['@plugins', '@E2.builder.render'] },
+      async ({ explorePage, page, selectors }) => {
+        const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
+        await explorePage.datasource.set(dataSource.name);
 
-      const queryRow = getQueryEditorRow(page, 'A');
-      await selectMode(queryRow, 'Builder');
+        const queryRow = getQueryEditorRow(page, 'A');
+        await selectMode(queryRow, 'Builder');
 
-      await expect(
-        queryRow.getByTestId(selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect)
-      ).toBeVisible();
-      await expect(queryRow.getByRole('button', { name: 'Operations' })).toBeVisible();
-    });
+        await expect(
+          queryRow.getByTestId(selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect)
+        ).toBeVisible();
+        await expect(queryRow.getByRole('button', { name: 'Operations' })).toBeVisible();
+      }
+    );
 
     test(
       'selects the exact metric match on Enter in Builder mode',
       { tag: '@E2.builder.input' },
       async ({ explorePage, page, selectors }) => {
         const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
-        expect(
-          await recentMetricNames(page.request, dataSource.uid),
-          'This test types `up`, so the data source must have recent `up` samples'
-        ).toContain('up');
+        const metric = exactMatchMetric(await recentMetricNames(page.request, dataSource.uid));
         await explorePage.datasource.set(dataSource.name);
 
         const queryRow = getQueryEditorRow(page, 'A');
         await selectMode(queryRow, 'Builder');
 
-        // Prometheus scrapes itself and Grafana, so many metric names contain `up` and sort
-        // ahead of the exact `up` match (for example `analytics_summaries_rollup_duration_seconds`).
+        // Other metric names contain the typed one and sort ahead of the exact match, for example
+        // `analytics_summaries_rollup_duration_seconds` ahead of `up`.
         const metricSelect = queryRow.getByTestId(
           selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect
         );
         await metricSelect.click();
-        await page.keyboard.type('up');
-        await expect(page.getByRole('option', { name: 'up', exact: true })).toBeVisible();
-        await expect(page.getByRole('option').first()).toHaveText('up');
+        await page.keyboard.type(metric);
+        await expect(page.getByRole('option', { name: metric, exact: true })).toBeVisible();
+        await expect(page.getByRole('option').first()).toHaveText(metric);
 
         await page.keyboard.press('Enter');
-        await expect(metricSelect).toHaveText('up');
+        await expect(metricSelect).toHaveText(metric);
       }
     );
 
@@ -188,7 +209,7 @@ test.describe('Query editor', () => {
   test.describe('Code mode', () => {
     test(
       'renders the query field and accepts a query',
-      { tag: ['@E2.code.render', '@E2.code.input'] },
+      { tag: ['@plugins', '@E2.code.render', '@E2.code.input'] },
       async ({ explorePage, page, selectors }) => {
         const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
         await explorePage.datasource.set(dataSource.name);
@@ -200,18 +221,12 @@ test.describe('Query editor', () => {
         await expect(queryField).toBeVisible();
         await expect(queryRow.getByRole('button', { name: 'Metrics browser' })).toBeVisible();
 
-        // Monaco needs keyboard input. Its textarea holds the line under the cursor, so a one-line query
-        // can be asserted on its value. The editor is the element with the `code` role: Monaco adds a
-        // second `.monaco-editor` element for its rename widget. Keystrokes that land outside the editor
-        // would set off Grafana's keyboard shortcuts, so the focus is checked first.
+        // The editor is the element with the `code` role: Monaco adds a second `.monaco-editor` element
+        // for its rename widget.
         const expr = 'up == 1';
         const editor = queryField.getByRole('code');
         const textarea = editor.locator('textarea');
-        await editor.click();
-        await expect(textarea).toBeFocused();
-        await page.keyboard.press('ControlOrMeta+a');
-        await page.keyboard.type(expr);
-        await expect(textarea).toHaveValue(expr);
+        await typeIntoCodeEditor(page, editor, expr);
 
         // The editor sends its text to the query only when it loses focus. Running the query shows that
         // the typed text reached it.

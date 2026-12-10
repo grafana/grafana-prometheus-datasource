@@ -48,6 +48,9 @@ export default defineConfig<PluginOptions>({
       name: 'auth',
       testDir: pluginE2eAuth,
       testMatch: [/.*\.js/],
+      // The login sends the administrator password, and a trace keeps request bodies, so a retried login
+      // would write the password into a trace.
+      use: { trace: 'off' },
     },
     // 2. Run tests in Google Chrome. Every test will start authenticated as admin user.
     {

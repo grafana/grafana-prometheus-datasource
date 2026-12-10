@@ -1,5 +1,15 @@
 import { expect } from '@grafana/plugin-e2e';
-import { type APIRequestContext, type Locator, type Page, type Request, type Response } from '@playwright/test';
+import {
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  type PlaywrightWorkerArgs,
+  type Request,
+  type Response,
+  type TestInfo,
+} from '@playwright/test';
+
+import { isCloudRun } from './env';
 
 // Grafana 13 migrated query editor row selectors from aria-label to data-testid
 // (https://github.com/grafana/grafana/pull/121784). This helper matches both so tests work across versions
@@ -22,6 +32,24 @@ export async function selectMode(queryRow: Locator, mode: EditorMode): Promise<v
   const radio = queryRow.getByRole('radio', { name: mode });
   await radio.click();
   await expect(radio).toBeChecked();
+}
+
+/**
+ * Types a one-line query into a Monaco editor (the element with the `code` role) and checks it landed.
+ * Keystrokes that land outside the editor would set off Grafana's keyboard shortcuts, such as `c t`, which
+ * saves a theme to the signed-in user's preferences, so the focus is checked first. Keyboard input into
+ * Monaco sometimes doesn't land on the first try in headless Chromium, so the typing is retried, and
+ * select-all makes a retry replace the earlier attempt.
+ */
+export async function typeIntoCodeEditor(page: Page, editor: Locator, expr: string): Promise<void> {
+  const textarea = editor.locator('textarea');
+  await expect(async () => {
+    await editor.click();
+    await expect(textarea).toBeFocused({ timeout: 2_000 });
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type(expr);
+    await expect(textarea).toHaveValue(expr, { timeout: 2_000 });
+  }).toPass({ intervals: [500, 1_000, 2_000], timeout: isCloudRun ? 60_000 : 20_000 });
 }
 
 /** Matches a data query on /api/ds/query and on the query service path that Cloud stacks use. */
@@ -62,6 +90,16 @@ export async function waitForQueryData<T>(
   return { response, body };
 }
 
+/** Matches a request that saves any data source, on the legacy API and on the data source API. */
+export function isAnyDataSourceSave(request: Request): boolean {
+  const { pathname } = new URL(request.url());
+  return (
+    request.method() === 'PUT' &&
+    (/\/api\/datasources\/uid\/[^/]+$/.test(pathname) ||
+      /\/apis\/[^/]+\.datasource\.grafana\.app\/[^/]+\/namespaces\/[^/]+\/datasources\/[^/]+$/.test(pathname))
+  );
+}
+
 /** Matches the route that saves the data source `uid`, on the legacy API and on the data source API. */
 export function isDataSourceSaveUrl(url: string, uid: string): boolean {
   const { pathname } = new URL(url);
@@ -84,7 +122,7 @@ export function isDashboardSave(response: Response, uid: string): boolean {
   );
 }
 
-// Dashboards that the running test created. deleteCreatedDashboards() removes them in afterEach.
+// Dashboards that createDashboard() made and that aren't deleted yet.
 const createdDashboardUids: string[] = [];
 
 /**
@@ -109,17 +147,45 @@ export async function createDashboard(
   return uid;
 }
 
+/** Deletes the dashboards in the list that it can, and keeps the ones whose delete failed. */
+async function deleteListedDashboards(request: APIRequestContext): Promise<void> {
+  for (const uid of [...createdDashboardUids]) {
+    const response = await request.delete(`/api/dashboards/uid/${uid}`);
+    if (response.ok() || response.status() === 404) {
+      createdDashboardUids.splice(createdDashboardUids.indexOf(uid), 1);
+    }
+  }
+}
+
 /**
- * Deletes the dashboards that createDashboard() made, retrying transient failures. A dashboard that can't
- * be deleted fails the test, so nothing stays behind on the shared Cloud instance unnoticed.
+ * For afterEach: deletes the dashboards that createDashboard() made. A dashboard whose delete fails stays
+ * in the list for deleteRemainingDashboards(), and this doesn't fail the test: in a test marked test.fail(),
+ * a failure here would count as the expected failure and go unnoticed.
  */
 export async function deleteCreatedDashboards(request: APIRequestContext): Promise<void> {
-  for (const uid of createdDashboardUids.splice(0)) {
+  await deleteListedDashboards(request);
+}
+
+/**
+ * For afterAll: retries the deletes that failed, and fails if a dashboard is still left, so nothing stays
+ * behind on the shared Cloud instance unnoticed. A failing afterAll fails the run, whatever the tests
+ * expected. afterAll has no `request` fixture, so this makes a request context with the project's login.
+ */
+export async function deleteRemainingDashboards(
+  playwright: PlaywrightWorkerArgs['playwright'],
+  testInfo: TestInfo
+): Promise<void> {
+  if (createdDashboardUids.length === 0) {
+    return;
+  }
+  const { baseURL, storageState } = testInfo.project.use;
+  const request = await playwright.request.newContext({ baseURL, storageState });
+  try {
     await expect(async () => {
-      const response = await request.delete(`/api/dashboards/uid/${uid}`);
-      expect(response.ok() || response.status() === 404, `Deleting dashboard ${uid}: HTTP ${response.status()}`).toBe(
-        true
-      );
-    }).toPass({ intervals: [1_000, 2_000, 4_000], timeout: 15_000 });
+      await deleteListedDashboards(request);
+      expect(createdDashboardUids, 'Dashboards that could not be deleted from the instance').toEqual([]);
+    }).toPass({ intervals: [1_000, 2_000, 4_000], timeout: 30_000 });
+  } finally {
+    await request.dispose();
   }
 }

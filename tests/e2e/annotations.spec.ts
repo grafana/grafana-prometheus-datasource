@@ -1,8 +1,8 @@
 import { expect, test } from '@grafana/plugin-e2e';
-import { type Response } from '@playwright/test';
+import { type Request } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource } from './env';
-import { sentQuery } from './helpers';
+import { sentQuery, waitForQueryData } from './helpers';
 
 /**
  * vector(1) returns a sample of 1 at every step of any time range, so it needs no scraped or fixture
@@ -28,8 +28,8 @@ type QueryDataBody = {
  * runs the query when the code editor loses focus, so the predicate matches the query itself rather
  * than the first data request after the click.
  */
-function isAnnotationQueryResponse(response: Response, uid: string): boolean {
-  return sentQuery(response.request(), uid, ANNOTATION_REF_ID)?.expr === ANNOTATION_EXPR;
+function isAnnotationQuery(request: Request, uid: string): boolean {
+  return sentQuery(request, uid, ANNOTATION_REF_ID)?.expr === ANNOTATION_EXPR;
 }
 
 test.describe('Annotations', () => {
@@ -90,9 +90,12 @@ test.describe('Annotations', () => {
         await page.keyboard.type(ANNOTATION_EXPR);
         await expect(textarea).toHaveValue(ANNOTATION_EXPR);
 
-        // The body is read inside the predicate, while the response buffer is live.
-        const bodyPromise = annotationEditPage.waitForQueryDataResponseWithBody<QueryDataBody>((response, body) =>
-          Boolean(isAnnotationQueryResponse(response, dataSource.uid) && body?.results)
+        // The body is read inside the predicate, while the response buffer is live. The wait has its own
+        // timeout, so a query that is cancelled or never sent fails the attempt and the query runs again.
+        const bodyPromise = waitForQueryData<QueryDataBody>(
+          page,
+          (request) => isAnnotationQuery(request, dataSource.uid),
+          isCloudRun ? 30_000 : 10_000
         );
         // A failed attempt leaves this promise pending, so mark it handled. It's still awaited below.
         bodyPromise.catch(() => undefined);

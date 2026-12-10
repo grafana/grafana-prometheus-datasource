@@ -2,13 +2,27 @@ import { type E2ESelectorGroups, expect, type PanelEditPage, test } from '@grafa
 import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource, type ResolvedDataSource } from './env';
-import { createDashboard, deleteCreatedDashboards, getQueryEditorRow, isDashboardSave, selectMode } from './helpers';
+import {
+  createDashboard,
+  deleteCreatedDashboards,
+  deleteRemainingDashboards,
+  getQueryEditorRow,
+  isDashboardSave,
+  selectMode,
+  sentQuery,
+  typeIntoCodeEditor,
+  waitForQueryData,
+} from './helpers';
 
 // E6, query state persistence: the query text in the panel editor survives save and reload, a panel editor tab
 // switch, opening and closing Query Inspector, and a round-trip between code and builder mode.
 
 test.afterEach(async ({ page }) => {
   await deleteCreatedDashboards(page.request);
+});
+
+test.afterAll(async ({ playwright }, testInfo) => {
+  await deleteRemainingDashboards(playwright, testInfo);
 });
 
 type Fixtures = {
@@ -77,23 +91,6 @@ async function openCodeEditor({ gotoPanelEditPage, page, selectors }: Fixtures, 
     panelEditPage.getByGrafanaSelector(selectors.components.QueryBuilder.queryPatterns, { root: queryRow })
   ).toBeVisible();
   return { panelEditPage, queryRow, editor: codeEditor(panelEditPage, queryRow, selectors) };
-}
-
-/**
- * Types a one-line query into Monaco and checks the result. Keystrokes that land outside the editor would set
- * off Grafana's keyboard shortcuts, so the focus is checked first. Keyboard input into Monaco sometimes doesn't
- * land on the first try in headless Chromium, so the typing is retried, and select-all makes a retry replace
- * the earlier attempt.
- */
-async function typeQuery(page: Page, editor: Locator, expr: string): Promise<void> {
-  const textarea = editor.locator('textarea');
-  await expect(async () => {
-    await editor.click();
-    await expect(textarea).toBeFocused({ timeout: 2_000 });
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type(expr);
-    await expect(textarea).toHaveValue(expr, { timeout: 2_000 });
-  }).toPass({ intervals: [500, 1_000, 2_000], timeout: isCloudRun ? 60_000 : 20_000 });
 }
 
 /**
@@ -168,7 +165,7 @@ async function expectQueryKeptAfterReload(fixtures: Fixtures, interaction: Inter
   const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
 
   const expr = 'vector(1)';
-  await typeQuery(page, editor, expr);
+  await typeIntoCodeEditor(page, editor, expr);
   await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
 
   const saveResponse = page.waitForResponse((response) => isDashboardSave(response, uid));
@@ -197,7 +194,7 @@ async function expectQueryKeptAfterTabSwitch(fixtures: Fixtures, interaction: In
   const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
 
   const expr = 'vector(1)';
-  await typeQuery(page, editor, expr);
+  await typeIntoCodeEditor(page, editor, expr);
   await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
 
   const transformationsTab = panelEditPage.getByGrafanaSelector(selectors.components.Tab.title('Transformations'));
@@ -221,7 +218,7 @@ async function expectQueryKeptThroughInspector(fixtures: Fixtures, interaction: 
   const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
 
   const expr = 'vector(1)';
-  await typeQuery(page, editor, expr);
+  await typeIntoCodeEditor(page, editor, expr);
   await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
 
   await press(panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.queryInspectorButton), interaction);
@@ -239,9 +236,10 @@ async function expectQueryKeptThroughInspector(fixtures: Fixtures, interaction: 
     root: inspector,
   });
   await expect(async () => {
-    const queryResponse = panelEditPage.waitForQueryDataResponse();
+    const queryResponse = waitForQueryData(page, (request) => sentQuery(request, dataSource.uid) !== undefined, 10_000);
+    queryResponse.catch(() => undefined);
     await refreshButton.click();
-    await expect(queryResponse).toBeOK();
+    expect((await queryResponse).response.ok()).toBe(true);
     await expect(inspector.getByText(`Expr: ${expr}`)).toBeVisible({ timeout: 5_000 });
   }).toPass({ intervals: [1_000, 2_000, 4_000], timeout: isCloudRun ? 60_000 : 20_000 });
 
@@ -264,7 +262,7 @@ async function expectQueryKeptThroughRoundTrip(
   const uid = await createPanelDashboard(page.request, dataSource);
   const { panelEditPage, queryRow, editor } = await openCodeEditor(fixtures, uid);
 
-  await typeQuery(page, editor, expr);
+  await typeIntoCodeEditor(page, editor, expr);
   await afterTyping(interaction, panelEditPage, queryRow, editor, selectors);
 
   await switchToBuilder(fixtures, panelEditPage, queryRow, interaction);

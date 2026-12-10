@@ -3,7 +3,7 @@ import { expect, test } from '@grafana/plugin-e2e';
 import { type Locator, type Page } from '@playwright/test';
 
 import { DS_INSTANCE_URL, isCloudRun, isHealthCheckUrl, resolveDataSource, unreachableUrl } from './env';
-import { isDataSourceSaveUrl } from './helpers';
+import { isAnyDataSourceSave, isDataSourceSaveUrl } from './helpers';
 
 const PLUGIN_TYPE = 'prometheus';
 // The provisioned data source that points straight at Prometheus, without the gzip proxy.
@@ -80,20 +80,29 @@ test.describe('Config editor', () => {
       { tag: ['@E1.health-pass', '@E3.backend'] },
       async ({ gotoDataSourceConfigPage, page }) => {
         const dataSource = await resolveDataSource(page.request, LOCAL_DATA_SOURCE);
-        const storedVersion = async () =>
-          (await (await page.request.get(`/api/datasources/uid/${dataSource.uid}`)).json()).version;
-        const versionBefore = await storedVersion();
 
         // When the data source is editable, the button saves before it tests, and on Cloud this is the
         // instance's shared data source. The test needs only the health check, so it answers the save with
-        // the stored settings and writes nothing. The health check itself still reaches the backend.
+        // the stored settings and writes nothing. The health check itself still reaches the backend. Every
+        // save of a data source that the page sends is counted, so a save the route doesn't answer fails
+        // the test.
+        let savesSent = 0;
+        let savesAnswered = 0;
+        page.on('request', (request) => {
+          if (isAnyDataSourceSave(request)) {
+            savesSent++;
+          }
+        });
         await page.route(
           (url) => isDataSourceSaveUrl(url.href, dataSource.uid),
           async (route) => {
             if (route.request().method() !== 'PUT') {
               return route.fallback();
             }
-            await route.fulfill({ response: await page.request.get(route.request().url()) });
+            const stored = await page.request.get(route.request().url());
+            expect(stored.ok(), `Reading the stored data source failed: HTTP ${stored.status()}`).toBe(true);
+            savesAnswered++;
+            await route.fulfill({ response: stored });
           }
         );
         await gotoDataSourceConfigPage(dataSource.uid);
@@ -113,7 +122,7 @@ test.describe('Config editor', () => {
         }).toPass({ intervals: [1_000, 2_000, 4_000, 8_000], timeout: isCloudRun ? 60_000 : 20_000 });
 
         await expect(page.getByText('Successfully queried the Prometheus API.')).toBeVisible();
-        expect(await storedVersion(), 'the test saved the data source').toBe(versionBefore);
+        expect(savesAnswered, 'a save of the data source reached Grafana').toBe(savesSent);
       }
     );
 

@@ -2,7 +2,7 @@ import { DashboardPage, type E2ESelectorGroups, expect, test } from '@grafana/pl
 import { type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource } from './env';
-import { isDataQueryUrl } from './helpers';
+import { isDataQueryUrl, typeIntoCodeEditor } from './helpers';
 
 // vector(1) needs no scraped data, so its values don't depend on the backend or on when the query runs.
 const QUERY = 'vector(1)';
@@ -92,16 +92,12 @@ async function enterCodeQuery(page: Page, row: Locator, selectors: E2ESelectorGr
   await codeRadio.click();
   await expect(codeRadio).toBeChecked();
 
-  // Monaco needs keyboard input. Its textarea holds the line under the cursor, so a one-line query can be
-  // asserted on its value. The editor is the element with the `code` role: Monaco adds a second
-  // `.monaco-editor` element for its rename widget.
+  // The editor is the element with the `code` role: Monaco adds a second `.monaco-editor` element for its
+  // rename widget.
   const editor = row
     .getByTestId(selectors.components.DataSource.Prometheus.queryEditor.code.queryField)
     .getByRole('code');
-  await editor.click();
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.type(expr);
-  await expect(editor.locator('textarea')).toHaveValue(expr);
+  await typeIntoCodeEditor(page, editor, expr);
 }
 
 async function selectRangeQueryType(row: Locator, selectors: E2ESelectorGroups): Promise<void> {
