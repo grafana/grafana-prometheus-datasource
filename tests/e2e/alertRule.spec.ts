@@ -2,7 +2,7 @@ import { DashboardPage, type E2ESelectorGroups, expect, test } from '@grafana/pl
 import { type Locator, type Page } from '@playwright/test';
 
 import { isCloudRun, resolveDataSource } from './env';
-import { isDataQueryUrl, typeIntoCodeEditor } from './helpers';
+import { getQueryEditorRow, isDataQueryUrl, typeIntoCodeEditor } from './helpers';
 
 // vector(1) needs no scraped data, so its values don't depend on the backend or on when the query runs.
 const QUERY = 'vector(1)';
@@ -160,9 +160,23 @@ async function setAlertQueryOption(
  * commits, so focus moves to the other input. That commit unmounts the popover while a focus action runs,
  * which makes locator.focus() retry, so the focus goes through evaluate().
  */
+/**
+ * Returns the input named `name`, or `unnamed` when there's none. Before Grafana 13.1, the inputs of the alert
+ * query options aren't associated with their labels, so they have no accessible name.
+ */
+async function namedInput(scope: Locator, role: 'spinbutton' | 'textbox', name: string, unnamed: Locator) {
+  const named = scope.getByRole(role, { name });
+  return (await named.count()) > 0 ? named : unnamed;
+}
+
 async function fillAlertQueryOption(popover: Locator, label: 'Max data points' | 'Interval', value: string) {
-  const maxDataPoints = popover.getByRole('spinbutton', { name: 'Max data points' });
-  const interval = popover.getByRole('textbox', { name: 'Interval' });
+  const maxDataPoints = await namedInput(
+    popover,
+    'spinbutton',
+    'Max data points',
+    popover.locator('input[type="number"]')
+  );
+  const interval = await namedInput(popover, 'textbox', 'Interval', popover.locator('input[type="text"]').first());
   const [input, otherInput] = label === 'Interval' ? [interval, maxDataPoints] : [maxDataPoints, interval];
 
   await input.fill(value, { timeout: 2_000 });
@@ -193,8 +207,13 @@ async function setAlertQueryOptions(page: Page, row: Locator): Promise<void> {
     async (popover) => {
       await popover.getByRole('button', { name: / to now$/ }).click({ timeout: 2_000 });
       const timeRangePicker = popover.getByRole('dialog');
-      await timeRangePicker.getByRole('textbox', { name: 'From' }).fill(OPTIONS.from, { timeout: 2_000 });
-      await timeRangePicker.getByRole('textbox', { name: 'To' }).fill(OPTIONS.to, { timeout: 2_000 });
+      // Unnamed before Grafana 13.1: the picker's two text inputs are From, then To. They have no `type`
+      // attribute, and the quick ranges are checkboxes, so the text inputs are the ones that aren't checkboxes.
+      const textInputs = timeRangePicker.locator('input:not([type="checkbox"])');
+      const from = await namedInput(timeRangePicker, 'textbox', 'From', textInputs.nth(0));
+      const to = await namedInput(timeRangePicker, 'textbox', 'To', textInputs.nth(1));
+      await from.fill(OPTIONS.from, { timeout: 2_000 });
+      await to.fill(OPTIONS.to, { timeout: 2_000 });
       await timeRangePicker.getByRole('button', { name: 'TimePicker submit button' }).click({ timeout: 2_000 });
     },
     // The header shows the range as "1h to now", with "1h" in its own element.
@@ -205,20 +224,34 @@ async function setAlertQueryOptions(page: Page, row: Locator): Promise<void> {
 /** Sets max data points and min interval in the panel's Query options. The inputs commit on blur. */
 async function setPanelQueryOptions(page: Page, selectors: E2ESelectorGroups): Promise<void> {
   const queryTab = page.getByTestId(selectors.components.QueryTab.content);
-  const maxDataPoints = queryTab.getByRole('spinbutton', { name: 'Max data points' });
-  // At the default viewport the row's title is squeezed to no width, so the toggle opens the row. The options
-  // row comes before the query rows, so its toggle is the first one.
-  await queryTab.getByRole('button', { name: 'Expand query row' }).first().click();
+  // The panel editor of the `queryEditorNext` feature toggle, on by default in Grafana 13.4, opens the
+  // options from a "Query options" button and has no query tab content element.
+  const queryOptionsButton = page.getByRole('button', { name: 'Query options', exact: true });
+  const usesNextEditor = (await queryTab.count()) === 0;
+  const scope = usesNextEditor ? page : queryTab;
+  const maxDataPoints = scope.getByRole('spinbutton', { name: 'Max data points' });
+  if (usesNextEditor) {
+    await queryOptionsButton.click();
+  } else {
+    // At the default viewport the row's title is squeezed to no width, so the toggle opens the row. The
+    // options row comes before the query rows, so its toggle is the first one.
+    await queryTab.getByRole('button', { name: 'Expand query row' }).first().click();
+  }
   await expect(maxDataPoints).toBeVisible();
 
   await maxDataPoints.fill(String(OPTIONS.maxDataPoints));
   await maxDataPoints.blur();
-  const minInterval = queryTab.getByRole('textbox', { name: 'Min interval' });
+  const minInterval = scope.getByRole('textbox', { name: 'Min interval' });
   await minInterval.fill(OPTIONS.interval);
   await minInterval.blur();
 
   await expect(maxDataPoints).toHaveValue(String(OPTIONS.maxDataPoints));
   await expect(minInterval).toHaveValue(OPTIONS.interval);
+  if (usesNextEditor) {
+    // The options cover the query editor and make it inert until the same button closes them.
+    await queryOptionsButton.click();
+    await expect(maxDataPoints).toBeHidden();
+  }
 }
 
 test.describe('Alert rule query', () => {
@@ -277,7 +310,9 @@ test.describe('Alert rule query', () => {
         await dashboardPage.goto();
         const panelEditPage = await dashboardPage.addPanel();
         await panelEditPage.datasource.set(dataSource.name);
-        const panelRow = panelEditPage.getQueryEditorRow('A');
+        // plugin-e2e's row locator doesn't find the row in the `queryEditorNext` panel editor. The repo's helper
+        // matches both editors.
+        const panelRow = getQueryEditorRow(panelTab, 'A');
         await setPanelQueryOptions(panelTab, selectors);
         await enterCodeQuery(panelTab, panelRow, selectors, QUERY);
         await selectRangeQueryType(panelRow, selectors);

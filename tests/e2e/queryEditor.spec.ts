@@ -160,10 +160,12 @@ test.describe('Query editor', () => {
     test(
       'selects the exact metric match on Enter in Builder mode',
       { tag: '@E2.builder.input' },
-      async ({ explorePage, page, selectors }) => {
+      async ({ page, selectors }) => {
         const dataSource = await resolveDataSource(page.request, 'prometheus-direct');
         const metric = exactMatchMetric(await recentMetricNames(page.request, dataSource.uid));
-        await explorePage.datasource.set(dataSource.name);
+        // Open Explore on the data source through the URL. Switching the data source in the picker remounts
+        // the query editor, and under load that can land after the test has typed into the old one.
+        await page.goto(exploreUrl(dataSource, '', 'Builder'));
 
         const queryRow = getQueryEditorRow(page, 'A');
         await selectMode(queryRow, 'Builder');
@@ -173,9 +175,18 @@ test.describe('Query editor', () => {
         const metricSelect = queryRow.getByTestId(
           selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect
         );
+        // Type only once the select's own input has focus: under load the menu opens late, and keystrokes
+        // that land elsewhere are lost or set off Grafana's keyboard shortcuts. The options come from the
+        // backend, so they get longer than the default to appear.
+        const metricInput = queryRow.getByTestId(
+          `${selectors.components.DataSource.Prometheus.queryEditor.builder.metricSelect}-input`
+        );
         await metricSelect.click();
-        await page.keyboard.type(metric);
-        await expect(page.getByRole('option', { name: metric, exact: true })).toBeVisible();
+        await expect(metricInput).toBeFocused();
+        await metricInput.pressSequentially(metric);
+        await expect(page.getByRole('option', { name: metric, exact: true })).toBeVisible({
+          timeout: isCloudRun ? 30_000 : 15_000,
+        });
         await expect(page.getByRole('option').first()).toHaveText(metric);
 
         await page.keyboard.press('Enter');
