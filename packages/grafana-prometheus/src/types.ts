@@ -20,6 +20,12 @@ export interface PromQuery extends GenPromQuery, DataQuery {
   hinting?: boolean;
   interval?: string;
   fromExploreMetrics?: boolean;
+  /**
+   * Only used by natural-language mode. It is the text input that `expr` is built from.
+   * It is stored with the query, so it ends up wherever the query does: Explore URLs, query history,
+   * query request bodies and dashboard JSON. Don't treat it as private to the user.
+   */
+  naturalLanguage?: string;
 }
 
 export enum PrometheusCacheLevel {

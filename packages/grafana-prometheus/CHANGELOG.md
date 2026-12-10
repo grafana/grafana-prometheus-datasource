@@ -1,5 +1,9 @@
 # Changelog
 
+## 13.3.0
+
+🚀 Add a natural language mode to Explore's Prometheus query editor, opened from the "Natural language" editor mode. It only appears when the grafana-assistant-app provides the natural language query component. The mode sends the prompt and the datasource's metric and label names to the Grafana Assistant's classifier model to build the query. ([#477](https://github.com/grafana/grafana-prometheus-datasource/pull/477))
+
 ## 13.2.6
 
 🐛 Ask the backend for one numeric-long frame for instant queries that show as a table (table format, or Explore). The table is the same as before, and a query with many series uses much less memory.

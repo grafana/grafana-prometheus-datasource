@@ -22,6 +22,12 @@ jest.mock('./monaco-query-field/MonacoQueryFieldLazy', () => {
   };
 });
 
+// The editor looks up the Grafana Assistant app's natural language component, which needs a running Grafana.
+jest.mock('@grafana/runtime', () => ({
+  ...jest.requireActual('@grafana/runtime'),
+  usePluginComponent: () => ({ component: null, isLoading: false }),
+}));
+
 function setup(app: CoreApp): { onRunQuery: jest.Mock } {
   const dataSource = {
     getPrometheusTime: jest.fn((date, roundup) => 123),
