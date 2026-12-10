@@ -28,18 +28,10 @@ type QueryDataBody = {
  * than the first data request after the click.
  */
 function isAnnotationQueryResponse(response: Response, uid: string): boolean {
-  try {
-    const queries = response.request().postDataJSON()?.queries;
-    return (
-      Array.isArray(queries) &&
-      queries.some(
-        (query: { expr?: string; datasource?: { uid?: string } }) =>
-          query?.expr === ANNOTATION_EXPR && query?.datasource?.uid === uid
-      )
-    );
-  } catch {
-    return false;
-  }
+  const queries: Array<{ expr?: string; datasource?: { uid?: string } }> | undefined = response
+    .request()
+    .postDataJSON()?.queries;
+  return Boolean(queries?.some((query) => query.expr === ANNOTATION_EXPR && query.datasource?.uid === uid));
 }
 
 test.describe('Annotations', () => {

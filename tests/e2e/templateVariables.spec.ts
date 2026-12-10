@@ -68,16 +68,10 @@ function isDashboardSave(uid: string): (response: Response) => boolean {
 
 /** Returns the query for refId A on the data source from the body of a query request. */
 function sentQuery(request: Request, dataSourceUid: string): SentQuery | undefined {
-  let body: { queries?: SentQuery[] } | null = null;
-  try {
-    body = request.postDataJSON();
-  } catch {
-    return undefined;
-  }
+  const body: { queries?: SentQuery[] } | null = request.postDataJSON();
   return body?.queries?.find((query) => query.refId === 'A' && query.datasource?.uid === dataSourceUid);
 }
 
-/** Selects a query type in the plugin's variable query editor. */
 async function selectQueryType(page: Page, label: string): Promise<void> {
   await page.getByRole('combobox', { name: 'Query type', exact: true }).click();
   await page.getByRole('option', { name: label, exact: true }).click();

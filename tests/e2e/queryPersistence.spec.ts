@@ -75,19 +75,15 @@ async function createDashboard(api: APIRequestContext, dataSource: ResolvedDataS
   return uid;
 }
 
-/** The Monaco code editor. Monaco adds a second `.monaco-editor` element for its rename widget, so match the `code` role. */
+/**
+ * The Monaco code editor. Monaco adds a second `.monaco-editor` element for its rename widget, so match the
+ * `code` role. Monaco exposes its content as the value of its accessibility textarea, and its inner text is
+ * always empty. The queries here are one line, so the textarea value holds the whole query.
+ */
 function codeEditor(panelEditPage: PanelEditPage, queryRow: Locator, selectors: E2ESelectorGroups): Locator {
   return panelEditPage
     .getByGrafanaSelector(selectors.components.DataSource.Prometheus.queryEditor.code.queryField, { root: queryRow })
     .getByRole('code');
-}
-
-/**
- * Monaco exposes the content as the value of its accessibility textarea. Its inner text is always empty, and
- * the queries here are one line, so the value holds the whole query.
- */
-async function expectEditorValue(editor: Locator, expr: string): Promise<void> {
-  await expect(editor.locator('textarea')).toHaveValue(expr);
 }
 
 /**
@@ -222,7 +218,7 @@ test.describe('Query persistence', () => {
       // The saved query keeps its editor mode, so the editor reopens in Code mode.
       const reloadedRow = getQueryEditorRow(page, 'A');
       await expect(reloadedRow.getByRole('radio', { name: 'Code' })).toBeChecked();
-      await expectEditorValue(codeEditor(panelEditPage, reloadedRow, selectors), expr);
+      await expect(codeEditor(panelEditPage, reloadedRow, selectors).locator('textarea')).toHaveValue(expr);
     }
   );
 
@@ -249,7 +245,7 @@ test.describe('Query persistence', () => {
       await expect(queriesTab).toHaveAttribute('aria-selected', 'true');
 
       await expect(queryRow.getByRole('radio', { name: 'Code' })).toBeChecked();
-      await expectEditorValue(editor, expr);
+      await expect(editor.locator('textarea')).toHaveValue(expr);
     }
   );
 
@@ -293,7 +289,7 @@ test.describe('Query persistence', () => {
       await expect(inspector).toBeHidden();
 
       await expect(queryRow.getByRole('radio', { name: 'Code' })).toBeChecked();
-      await expectEditorValue(editor, expr);
+      await expect(editor.locator('textarea')).toHaveValue(expr);
     }
   );
 
@@ -323,7 +319,7 @@ test.describe('Query persistence', () => {
       await expect(builderPreview(queryRow)).toHaveText(expr);
 
       await selectMode(queryRow, 'Code');
-      await expectEditorValue(editor, expr);
+      await expect(editor.locator('textarea')).toHaveValue(expr);
     });
 
     test('keeps a query that contains a template variable', async ({ gotoPanelEditPage, page, selectors }) => {
@@ -352,7 +348,7 @@ test.describe('Query persistence', () => {
       await expect(builderPreview(queryRow)).toHaveText(expr);
 
       await selectMode(queryRow, 'Code');
-      await expectEditorValue(editor, expr);
+      await expect(editor.locator('textarea')).toHaveValue(expr);
     });
   });
 });

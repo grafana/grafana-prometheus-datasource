@@ -92,7 +92,6 @@ function comparableFrames(frames: DataFrameJSON[] = []) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Switches the Prometheus editor in `row` to Code mode and types `expr` into it. */
 async function enterCodeQuery(page: Page, row: Locator, selectors: E2ESelectorGroups, expr: string): Promise<void> {
   const codeRadio = row.getByRole('radio', { name: 'Code' });
   await codeRadio.click();
@@ -110,7 +109,6 @@ async function enterCodeQuery(page: Page, row: Locator, selectors: E2ESelectorGr
   await expect(editor.locator('textarea')).toHaveValue(expr);
 }
 
-/** Sets the Prometheus query type to Range in the editor's Options group. */
 async function selectRangeQueryType(row: Locator, selectors: E2ESelectorGroups): Promise<void> {
   const { options, type } = selectors.components.DataSource.Prometheus.queryEditor;
   const optionsGroup = row.getByTestId(options);
@@ -136,7 +134,6 @@ async function openAlertQueryOptions(page: Page, row: Locator): Promise<Locator>
   return popover;
 }
 
-/** Closes the alert query's Options popover if it's open. */
 async function closeAlertQueryOptions(page: Page): Promise<void> {
   const popover = page.getByTestId(ALERT_OPTIONS_POPOVER);
   await expect(async () => {
@@ -186,7 +183,6 @@ async function fillAlertQueryOption(popover: Locator, label: 'Max data points' |
   }
 }
 
-/** Sets max data points, the interval and the time range of the alert query. */
 async function setAlertQueryOptions(page: Page, row: Locator): Promise<void> {
   await setAlertQueryOption(
     page,
