@@ -22,6 +22,9 @@ func logf(format string, a ...any) {
 }
 
 type Options struct {
+	// HideWarnings drops the warnings and infos that Prometheus returns next to the
+	// result, so they never reach the frame metadata.
+	HideWarnings bool
 	// MaxSeries is the most series a matrix or vector result may hold. Zero means no limit.
 	MaxSeries int
 	// LongVector reads a vector result into one numeric-long frame instead of one numeric-multi frame per series.
@@ -119,7 +122,7 @@ l1Fields:
 		warnings = append(warnings, infos...)
 	}
 
-	if len(warnings) > 0 {
+	if len(warnings) > 0 && !opt.HideWarnings {
 		if len(rsp.Frames) == 0 {
 			rsp.Frames = append(rsp.Frames, data.NewFrame("Warnings"))
 		}
