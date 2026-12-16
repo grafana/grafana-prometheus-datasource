@@ -91,6 +91,23 @@ func TestQueryDataMimirProtobufResponse(t *testing.T) {
 		require.ErrorIs(t, rsp.Error, converter.ErrMaxSeriesExceeded)
 	})
 
+	t.Run("keeps chunked queries on JSON", func(t *testing.T) {
+		var protobufRequests atomic.Int32
+		server := mimirServer(t, "vector-floats-then-hist", &protobufRequests)
+		want := runInstantQuery(t, server.URL, nil)
+
+		qd, err := querydata.New(http.DefaultClient, backend.DataSourceInstanceSettings{URL: server.URL}, http.MethodPost, "", "15s", log.NewNullLogger(), config.FeatureToggles{}, on)
+		require.NoError(t, err)
+		w := newRecordingChunkedWriter(backend.DataFrameFormat_JSON)
+		req := &backend.QueryChunkedDataRequest{Queries: []backend.DataQuery{promQuery(t, "A", models.PrometheusQueryProperties{Expr: "up", Instant: true})}}
+		require.NoError(t, qd.ExecuteChunked(context.Background(), req, w))
+
+		got := w.accumulate(t)["A"]
+		require.NoError(t, got.Error)
+		require.Zero(t, protobufRequests.Load())
+		requireSameFrames(t, asReceived(t, backend.DataFrameFormat_JSON, "A", want.Frames), got.Frames)
+	})
+
 	t.Run("decodes a JSON error body when protobuf was accepted", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

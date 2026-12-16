@@ -47,6 +47,8 @@ type QueryData struct {
 	TimeInterval       string
 	exemplarSampler    func() exemplar.Sampler
 	featureToggles     backend.FeatureToggles
+	// chunkedClient has no client options, so ExecuteChunked reads JSON, which it can decode one series at a time.
+	chunkedClient *client.Client
 }
 
 func New(
@@ -74,6 +76,7 @@ func New(
 		URL:                settings.URL,
 		exemplarSampler:    exemplarSampler,
 		featureToggles:     featureToggles,
+		chunkedClient:      client.NewClient(httpClient, httpMethod, settings.URL, queryTimeout),
 	}, nil
 }
 

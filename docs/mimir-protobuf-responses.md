@@ -47,6 +47,9 @@ not exist, turns the flag off at once.
   series.
 - A data source with query stats turned on, or with `stats` in its custom query
   parameters, stays on JSON, because a protobuf response has no stats.
+- A chunked query (`QueryChunkedData`) stays on JSON, because the plugin writes
+  each JSON series as it reads it, and the protobuf decoder returns all frames
+  at once.
 - The plugin selects the decoder from the response `Content-Type`. Mimir sends
   errors as JSON.
 
