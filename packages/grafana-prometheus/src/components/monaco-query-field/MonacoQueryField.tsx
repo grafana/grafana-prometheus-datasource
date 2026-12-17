@@ -188,10 +188,23 @@ const MonacoQueryField = (props: Props) => {
           attachInsertion(editor);
 
           const isEditorFocused = editor.createContextKey<boolean>('isEditorFocused' + id, false);
-          // we setup on-blur
+          // Monaco reports the blur of the editor widget from a timer. A tap fires mousedown, mouseup and click
+          // in one go, so the tapped control would handle its click first and read the query from before the
+          // edit. The blur of the editor text arrives straight away, so the query is committed then, and the
+          // widget blur commits only a value that the text blur didn't.
+          let committedValue: string | undefined;
+          const commit = () => {
+            const value = editor.getValue();
+            if (value !== committedValue) {
+              committedValue = value;
+              onBlurRef.current(value);
+            }
+          };
+          editor.onDidBlurEditorText(commit);
           editor.onDidBlurEditorWidget(() => {
             isEditorFocused.set(false);
-            onBlurRef.current(editor.getValue());
+            commit();
+            committedValue = undefined;
           });
           editor.onDidFocusEditorText(() => {
             isEditorFocused.set(true);
