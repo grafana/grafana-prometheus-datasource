@@ -1,5 +1,13 @@
 import { expect } from '@grafana/plugin-e2e';
-import { type Locator, type Page, type Request, type Response } from '@playwright/test';
+import {
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  type PlaywrightWorkerArgs,
+  type Request,
+  type Response,
+  type TestInfo,
+} from '@playwright/test';
 
 import { isCloudRun } from './env';
 
@@ -99,4 +107,85 @@ export function isDataSourceSaveUrl(url: string, uid: string): boolean {
     pathname.endsWith(`/api/datasources/uid/${uid}`) ||
     new RegExp(`/apis/[^/]+\\.datasource\\.grafana\\.app/[^/]+/namespaces/[^/]+/datasources/${uid}$`).test(pathname)
   );
+}
+
+/** Matches a dashboard save on the legacy route and on the dashboard API route of Grafana 12 and later. */
+export function isDashboardSave(response: Response, uid: string): boolean {
+  const method = response.request().method();
+  if (method !== 'POST' && method !== 'PUT') {
+    return false;
+  }
+  const { pathname } = new URL(response.url());
+  return (
+    pathname.endsWith('/api/dashboards/db') ||
+    new RegExp(`/apis/dashboard\\.grafana\\.app/[^/]+/namespaces/[^/]+/dashboards/${uid}$`).test(pathname)
+  );
+}
+
+// Dashboards that createDashboard() made and that aren't deleted yet.
+const createdDashboardUids: string[] = [];
+
+/**
+ * Saves `dashboard` through the API with a unique uid and registers it for deleteCreatedDashboards(). The
+ * uid also goes into the title, because titles must be unique in a folder. A dashboard uid holds at most 40
+ * characters, so keep `prefix` short.
+ */
+export async function createDashboard(
+  request: APIRequestContext,
+  prefix: string,
+  dashboard: Record<string, unknown> & { title?: string }
+): Promise<string> {
+  const uid = `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const title = dashboard.title ? `${dashboard.title} ${uid}` : uid;
+  const response = await request.post('/api/dashboards/db', {
+    data: { dashboard: { ...dashboard, uid, title }, overwrite: false },
+  });
+  expect(response.ok(), `Creating dashboard ${uid} failed: HTTP ${response.status()} ${await response.text()}`).toBe(
+    true
+  );
+  createdDashboardUids.push(uid);
+  return uid;
+}
+
+/** Deletes the dashboards in the list that it can, and keeps the ones whose delete failed. */
+async function deleteListedDashboards(request: APIRequestContext): Promise<void> {
+  for (const uid of [...createdDashboardUids]) {
+    const response = await request.delete(`/api/dashboards/uid/${uid}`);
+    if (response.ok() || response.status() === 404) {
+      createdDashboardUids.splice(createdDashboardUids.indexOf(uid), 1);
+    }
+  }
+}
+
+/**
+ * For afterEach: deletes the dashboards that createDashboard() made. A dashboard whose delete fails stays
+ * in the list for deleteRemainingDashboards(), and this doesn't fail the test: in a test marked test.fail(),
+ * a failure here would count as the expected failure and go unnoticed.
+ */
+export async function deleteCreatedDashboards(request: APIRequestContext): Promise<void> {
+  await deleteListedDashboards(request);
+}
+
+/**
+ * For afterAll: retries the deletes that failed, and fails if a dashboard is still left, so nothing stays
+ * behind on the shared Cloud instance unnoticed. A failing afterAll fails the run, whatever the tests
+ * expected. afterAll has no `request` fixture, so this makes a request context with the project's login.
+ */
+export async function deleteRemainingDashboards(
+  playwright: PlaywrightWorkerArgs['playwright'],
+  testInfo: TestInfo
+): Promise<void> {
+  if (createdDashboardUids.length === 0) {
+    return;
+  }
+  const { baseURL, storageState } = testInfo.project.use;
+  const request = await playwright.request.newContext({ baseURL, storageState });
+  try {
+    await expect(async () => {
+      await deleteListedDashboards(request);
+      expect(createdDashboardUids, 'Dashboards that could not be deleted from the instance').toEqual([]);
+    }).toPass({ intervals: [1_000, 2_000, 4_000], timeout: 30_000 });
+  } finally {
+    await request.dispose();
+  }
 }
