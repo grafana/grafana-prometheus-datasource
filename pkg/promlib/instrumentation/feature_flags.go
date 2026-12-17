@@ -7,10 +7,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// Feature flag evaluation outcomes for UpdateFeatureFlagEvaluationMetrics. A query counts hit or unconfigured, and
-// each OFREP request counts miss or error, so miss plus error is the number of OFREP requests.
+// Feature flag evaluation outcomes for UpdateFeatureFlagEvaluationMetrics. A query counts hit, pending before the first
+// answer, or unconfigured. Each OFREP request counts miss or error, so miss plus error is the number of OFREP requests.
 const (
 	FlagOutcomeHit          = "hit"
+	FlagOutcomePending      = "pending"
 	FlagOutcomeMiss         = "miss"
 	FlagOutcomeError        = "error"
 	FlagOutcomeUnconfigured = "unconfigured"
@@ -20,7 +21,7 @@ var (
 	featureFlagEvaluationCounter = promauto.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "grafana",
 		Name:      "prometheus_plugin_backend_feature_flag_evaluations_total",
-		Help:      "The total amount of feature flag evaluations, by flag and outcome (hit, miss, error, unconfigured)",
+		Help:      "The total amount of feature flag evaluations, by flag and outcome (hit, pending, miss, error, unconfigured)",
 	}, []string{"flag", "outcome"})
 
 	featureFlagRequestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
