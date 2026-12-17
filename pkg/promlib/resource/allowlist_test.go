@@ -18,6 +18,7 @@ func TestIsAllowedResourcePath(t *testing.T) {
 		"api/v1/search/metric_names",
 		"api/v1/search/label_names",
 		"api/v1/search/label_values",
+		"api/v1/search/metadata",
 	}
 	for _, path := range allowed {
 		t.Run(path, func(t *testing.T) {
