@@ -19,7 +19,7 @@ var allowedResourcePathPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^api/v1/metadata$`),
 	regexp.MustCompile(`^api/v1/rules$`),
 	regexp.MustCompile(`^api/v1/status/buildinfo$`),
-	regexp.MustCompile(`^api/v1/search/(metric_names|label_names|label_values)$`),
+	regexp.MustCompile(`^api/v1/search/(metric_names|label_names|label_values|metadata)$`),
 }
 
 // isAllowedResourcePath returns whether a resource path request should be allowed;
