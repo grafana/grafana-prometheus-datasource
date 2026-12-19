@@ -18,6 +18,31 @@ import (
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/querydata/exemplar"
 )
 
+func TestQueryData_parseResponse_hideWarnings(t *testing.T) {
+	const resBody = `{"status":"success","warnings":["a warning"],"data":{"resultType":"vector","result":[{"metric":{"__name__":"up"},"value":[1.1,"2"]}]}}`
+	parse := func(qd *QueryData) backend.DataResponse {
+		res := &http.Response{Body: io.NopCloser(bytes.NewBufferString(resBody)), StatusCode: 200}
+		return qd.parseResponse(context.Background(), &models.Query{}, res, models.InstantQueryType)
+	}
+
+	t.Run("warnings reach the frame by default", func(t *testing.T) {
+		result := parse(&QueryData{exemplarSampler: exemplar.NewStandardDeviationSampler})
+		require.NoError(t, result.Error)
+		require.Len(t, result.Frames, 1)
+		require.Len(t, result.Frames[0].Meta.Notices, 1)
+		assert.Equal(t, "a warning", result.Frames[0].Meta.Notices[0].Text)
+	})
+
+	t.Run("warnings are dropped with WithHideWarnings", func(t *testing.T) {
+		qd := &QueryData{exemplarSampler: exemplar.NewStandardDeviationSampler}
+		WithHideWarnings(true)(qd)
+		result := parse(qd)
+		require.NoError(t, result.Error)
+		require.Len(t, result.Frames, 1)
+		assert.Empty(t, result.Frames[0].Meta.Notices)
+	})
+}
+
 func TestQueryData_parseResponse(t *testing.T) {
 	qd := QueryData{exemplarSampler: exemplar.NewStandardDeviationSampler}
 

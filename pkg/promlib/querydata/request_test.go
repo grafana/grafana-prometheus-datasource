@@ -651,7 +651,7 @@ type testContext struct {
 	queryData    *querydata.QueryData
 }
 
-func setup() (*testContext, error) {
+func setup(qdOpts ...querydata.Option) (*testContext, error) {
 	httpProvider := &fakeHttpClientProvider{
 		opts: httpclient.Options{
 			Timeouts: &httpclient.DefaultTimeoutOptions,
@@ -706,6 +706,7 @@ func setup() (*testContext, error) {
 		jsonData.TimeInterval,
 		log.NewWithLevel(log.Info),
 		backend.FeatureToggles{},
+		qdOpts...,
 	)
 
 	return &testContext{

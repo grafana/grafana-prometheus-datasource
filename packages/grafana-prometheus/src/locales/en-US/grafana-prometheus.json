@@ -159,6 +159,7 @@
       },
       "prom-settings": {
         "aria-label-default-editor": "Default Editor (Code or Builder)",
+        "aria-label-hide-warnings": "Hide warnings",
         "aria-label-prom-type-type": "{{promType}} type",
         "aria-label-prometheus-type": "Prometheus type",
         "aria-label-query-error-threshold": "Query error threshold",
@@ -175,6 +176,7 @@
         "label-default-editor": "Default editor",
         "label-disable-metrics-lookup": "Disable metrics lookup",
         "label-disable-recording-rules-beta": "Disable recording rules (beta)",
+        "label-hide-warnings": "Hide warnings",
         "label-http-method": "HTTP method",
         "label-incremental-querying-beta": "Incremental querying (beta)",
         "label-prom-type-version": "{{promType}} version",
@@ -203,6 +205,7 @@
         "tooltip-default-editor": "Set default editor option for all users of this data source.",
         "tooltip-disable-metrics-lookup": "Checking this option will disable the metrics chooser and metric/label support in the query field's autocomplete. This helps if you have performance issues with bigger Prometheus instances. ",
         "tooltip-disable-recording-rules-beta": "This feature will disable recording rules. Turn this on to improve dashboard performance",
+        "tooltip-hide-warnings": "Hide the warnings and infos that Prometheus returns with query results. They are removed in the backend, so they never reach the panel and the response gets smaller. Errors are still shown.",
         "tooltip-http-method": "You can use either POST or GET HTTP method to query your Prometheus data source. POST is the recommended method as it allows bigger queries. Change this to GET if you have a Prometheus version older than 2.1 or if POST requests are restricted in your network.",
         "tooltip-incremental-querying-beta": "This feature will change the default behavior of relative queries to always request fresh data from the prometheus instance, instead query results will be cached, and only new records are requested. Turn this on to decrease database and network load.",
         "tooltip-prom-type-version": "Use this to set the version of your {{promType}} instance if it is not automatically configured.",
