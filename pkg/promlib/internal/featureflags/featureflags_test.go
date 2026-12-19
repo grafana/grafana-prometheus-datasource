@@ -155,8 +155,8 @@ func enabledAfterRefresh(ctx context.Context, c *client) bool {
 }
 
 type flagMetrics struct {
-	hit, miss, failed, unconfigured float64
-	requests                        uint64
+	hit, pending, miss, failed, unconfigured float64
+	requests                                 uint64
 }
 
 func readFlagMetrics(t *testing.T) flagMetrics {
@@ -166,6 +166,7 @@ func readFlagMetrics(t *testing.T) flagMetrics {
 	var m flagMetrics
 	outcomes := map[string]*float64{
 		instrumentation.FlagOutcomeHit:          &m.hit,
+		instrumentation.FlagOutcomePending:      &m.pending,
 		instrumentation.FlagOutcomeMiss:         &m.miss,
 		instrumentation.FlagOutcomeError:        &m.failed,
 		instrumentation.FlagOutcomeUnconfigured: &m.unconfigured,
@@ -193,6 +194,7 @@ func readFlagMetrics(t *testing.T) flagMetrics {
 func (m flagMetrics) since(before flagMetrics) flagMetrics {
 	return flagMetrics{
 		hit:          m.hit - before.hit,
+		pending:      m.pending - before.pending,
 		miss:         m.miss - before.miss,
 		failed:       m.failed - before.failed,
 		unconfigured: m.unconfigured - before.unconfigured,
@@ -241,7 +243,7 @@ func TestEnabledOverOFREP(t *testing.T) {
 		assert.True(t, c.enabled(ctx, logger, testFlag))
 		assert.True(t, c.enabled(ctx, logger, testFlag))
 		assert.Len(t, host.requests(), 1)
-		assert.Equal(t, flagMetrics{hit: 2, miss: 1, requests: 1}, readFlagMetrics(t).since(before))
+		assert.Equal(t, flagMetrics{hit: 2, pending: 1, miss: 1, requests: 1}, readFlagMetrics(t).since(before))
 		assert.WithinDuration(t, time.Now().Add(time.Minute), onlyAnswer(t, c).expires, 5*time.Second)
 	})
 
@@ -262,12 +264,14 @@ func TestEnabledOverOFREP(t *testing.T) {
 		host, ctx := ofrepHost(t, nil)
 		c := newClient()
 		release := host.holdResponses(t)
+		before := readFlagMetrics(t)
 		assert.False(t, c.enabled(ctx, logger, testFlag))
 		assert.False(t, c.enabled(ctx, logger, testFlag))
 		release()
 		c.refreshes.Wait()
 		assert.True(t, c.enabled(ctx, logger, testFlag))
 		assert.Len(t, host.requests(), 1)
+		assert.Equal(t, flagMetrics{hit: 1, pending: 2, miss: 1, requests: 1}, readFlagMetrics(t).since(before))
 	})
 
 	t.Run("serves the expired answer while one refresh waits", func(t *testing.T) {
@@ -335,7 +339,7 @@ func TestEnabledFailures(t *testing.T) {
 			assert.WithinDuration(t, time.Now().Add(time.Minute), a.expires, 5*time.Second)
 			assert.Zero(t, a.staleUntil)
 			assert.Len(t, host.requests(), 1)
-			assert.Equal(t, flagMetrics{hit: 1, failed: 1, requests: 1}, readFlagMetrics(t).since(before))
+			assert.Equal(t, flagMetrics{hit: 1, pending: 1, failed: 1, requests: 1}, readFlagMetrics(t).since(before))
 		})
 
 		t.Run(tt.name+" on a refresh", func(t *testing.T) {

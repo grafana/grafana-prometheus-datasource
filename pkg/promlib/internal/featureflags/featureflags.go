@@ -91,9 +91,11 @@ func (c *client) enabled(ctx context.Context, logger log.Logger, flag string) bo
 	}
 	c.mu.Unlock()
 
+	outcome := instrumentation.FlagOutcomePending
 	if ok {
-		instrumentation.UpdateFeatureFlagEvaluationMetrics(flag, instrumentation.FlagOutcomeHit)
+		outcome = instrumentation.FlagOutcomeHit
 	}
+	instrumentation.UpdateFeatureFlagEvaluationMetrics(flag, outcome)
 	return a.enabled
 }
 
