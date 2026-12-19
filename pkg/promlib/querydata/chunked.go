@@ -113,9 +113,9 @@ func (s *QueryData) queryChunked(ctx context.Context, q *models.Query, queryType
 	var res *http.Response
 	var err error
 	if queryType == models.RangeQueryType {
-		res, err = s.client.QueryRange(ctx, q)
+		res, err = s.chunkedClient.QueryRange(ctx, q)
 	} else {
-		res, err = s.client.QueryInstant(ctx, q)
+		res, err = s.chunkedClient.QueryInstant(ctx, q)
 	}
 	if err != nil {
 		return addErrorSourceToDataResponse(err), nil
