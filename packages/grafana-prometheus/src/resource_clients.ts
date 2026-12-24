@@ -1,9 +1,10 @@
 import { type TimeRange } from '@grafana/data';
-import { type BackendSrvRequest } from '@grafana/runtime';
+import { type BackendSrvRequest, config } from '@grafana/runtime';
 
 import { getDefaultCacheHeaders } from './caching';
 import { DEFAULT_SERIES_LIMIT, EMPTY_SELECTOR, MATCH_ALL_LABELS, METRIC_LABEL } from './constants';
 import { type PrometheusDatasource } from './datasource';
+import { decodePromQLStringLiteral, escapeLabelValueInExactSelector } from './escaping';
 import { getRangeSnapInterval, processHistogramMetrics, removeQuotesIfExist } from './language_utils';
 import { buildVisualQueryFromString } from './querybuilder/parsing';
 import { PrometheusCacheLevel } from './types';
@@ -241,7 +242,15 @@ export class SeriesApiClient extends BaseResourceClient implements ResourceApiCl
         value: '',
       });
       const metricFilter = metric ? `__name__="${metric}",` : '';
-      const labelFilters = labels.map((lf) => `${utf8Support(lf.label)}${lf.op}"${lf.value}"`).join(',');
+      const labelFilters = labels
+        .map((lf) => {
+          // With this toggle the parser returns decoded values, so they have to be escaped again.
+          const value = config.featureToggles.prometheusSpecialCharsInLabelValues
+            ? escapeLabelValueInExactSelector(lf.value)
+            : lf.value;
+          return `${utf8Support(lf.label)}${lf.op}"${value}"`;
+        })
+        .join(',');
       effectiveMatch = `{${metricFilter}${labelFilters}}`;
     }
 
@@ -386,9 +395,10 @@ export function processSeries(
     const {
       query: { labels },
     } = buildVisualQueryFromString(matchSelector);
+    const matchers = labels.map((lbl) => ({ ...lbl, value: decodeMatcherValue(lbl.value) }));
 
     filteredSeries = series.filter((item) => {
-      return labels.every((lbl) => matchesLabelCondition(item[lbl.label], lbl.op, lbl.value));
+      return matchers.every((lbl) => matchesLabelCondition(item[lbl.label], lbl.op, lbl.value));
     });
   }
 
@@ -417,6 +427,19 @@ export function processSeries(
     labelKeys: Array.from(labelKeys).sort(),
     labelValues: Array.from(labelValues).sort(),
   };
+}
+
+/**
+ * Decodes the PromQL string escaping of a parsed matcher value, so that it can be compared with label values.
+ * For example, `1\\.2` in a selector is the regular expression `1\.2`.
+ * With prometheusSpecialCharsInLabelValues enabled the parser has already decoded the value.
+ */
+function decodeMatcherValue(value: string): string {
+  if (config.featureToggles.prometheusSpecialCharsInLabelValues) {
+    return value;
+  }
+  // Keep values that are not valid PromQL strings as they are.
+  return decodePromQLStringLiteral(`"${value}"`) ?? value;
 }
 
 /**
