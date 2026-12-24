@@ -59,6 +59,7 @@ function createEditorHarness() {
     getValue: jest.fn(() => 'up'),
     hasTextFocus: jest.fn(() => false),
     layout: jest.fn(),
+    onDidBlurEditorText: jest.fn(),
     onDidBlurEditorWidget: jest.fn(),
     onDidContentSizeChange: jest.fn(),
     onDidFocusEditorText: jest.fn(),
@@ -152,5 +153,44 @@ describe('MonacoQueryField query coauthoring wiring', () => {
 
     unmount();
     expect(unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MonacoQueryField query commit', () => {
+  beforeEach(() => {
+    mockMonacoOnMount = undefined;
+    mockTheme = lightTheme;
+    jest.mocked(usePrometheusQueryCoauthoring).mockReturnValue(jest.fn());
+  });
+
+  function mountEditor() {
+    const props = createProps(undefined, undefined);
+    render(<MonacoQueryField {...props} />);
+    const { editor, monaco } = createEditorHarness();
+    act(() => mockMonacoOnMount?.(editor, monaco));
+    const [onTextBlur] = jest.mocked(editor.onDidBlurEditorText).mock.calls[0];
+    const [onWidgetBlur] = jest.mocked(editor.onDidBlurEditorWidget).mock.calls[0];
+    return { onBlur: props.onBlur, onTextBlur, onWidgetBlur };
+  }
+
+  // Monaco fires the widget blur from a timer, so a control that a tap reaches first would read the query
+  // from before the edit. The text blur arrives straight away.
+  it('commits the query when the editor text loses focus, and not again on the widget blur', () => {
+    const { onBlur, onTextBlur, onWidgetBlur } = mountEditor();
+
+    onTextBlur();
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(onBlur).toHaveBeenCalledWith('up');
+
+    onWidgetBlur();
+    expect(onBlur).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits the query on the widget blur when the text blur did not fire', () => {
+    const { onBlur, onWidgetBlur } = mountEditor();
+
+    onWidgetBlur();
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(onBlur).toHaveBeenCalledWith('up');
   });
 });
