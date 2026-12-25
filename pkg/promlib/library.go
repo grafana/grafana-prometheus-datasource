@@ -140,6 +140,7 @@ func newInstanceSettings(httpClientProvider *sdkhttpclient.Provider, log log.Log
 			jsonData.TimeInterval,
 			log,
 			featureToggles,
+			querydata.WithHideWarnings(bool(jsonData.HideWarnings)),
 		)
 		if err != nil {
 			return nil, err

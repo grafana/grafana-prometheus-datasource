@@ -621,6 +621,18 @@
       }
     },
     {
+      "id": "jsonData_hideWarnings",
+      "key": "hideWarnings",
+      "label": "Hide warnings",
+      "description": "Hide the warnings and infos that Prometheus returns with query results. The backend drops them from the query response, so they are not shown on panels and do not add to the response size. Errors are not affected.",
+      "valueType": "boolean",
+      "target": "jsonData",
+      "defaultValue": false,
+      "ui": {
+        "component": "switch"
+      }
+    },
+    {
       "id": "jsonData_exemplarTraceIdDestinations",
       "key": "exemplarTraceIdDestinations",
       "label": "Exemplars",
@@ -812,7 +824,8 @@
         "jsonData_customQueryParameters",
         "jsonData_httpMethod",
         "jsonData_seriesLimit",
-        "jsonData_seriesEndpoint"
+        "jsonData_seriesEndpoint",
+        "jsonData_hideWarnings"
       ]
     },
     {
