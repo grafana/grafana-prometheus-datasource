@@ -573,7 +573,7 @@ describe('SeriesApiClient', () => {
 
         const result = await client.queryLabelValues(mockTimeRange, 'pod', `build_info{version=~"${version}"}`);
 
-        // The request has to keep the PromQL escaping, `1\\.2` is not a valid PromQL string.
+        // The request has to keep the PromQL escaping, `1\.2` is not a valid PromQL string.
         expect(mockRequest).toHaveBeenCalledWith(
           '/api/v1/series',
           expect.objectContaining({ 'match[]': `{__name__="build_info",version=~"${matcher}",pod!=""}` }),
