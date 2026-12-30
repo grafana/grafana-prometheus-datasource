@@ -47,3 +47,19 @@ datasources:
     jsonData:
       httpMethod: 'GET'
       enableSearchApi: true
+
+  # Only 'server:mimir-protobuf' runs Mimir. With the
+  # prometheus.mimir-protobuf-responses flag on, queries to it ask for protobuf
+  # responses (see docs/mimir-protobuf-responses.md).
+  - name: 'mimir'
+    uid: 'mimir'
+    type: 'prometheus'
+    access: proxy
+    url: 'http://mimir:9009/prometheus'
+    isDefault: false
+    orgId: 1
+    version: 1
+    editable: true
+    jsonData:
+      httpMethod: 'POST'
+      prometheusType: 'Mimir'

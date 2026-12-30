@@ -1,0 +1,45 @@
+services:
+  # Prometheus scrapes as in the base file and writes everything to Mimir, so
+  # the 'mimir' datasource has real series to query.
+  prometheus:
+    volumes:
+      - ./provisioning/prometheus/prometheus.mimir-protobuf.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      mimir:
+        condition: service_started
+
+  mimir:
+    image: grafana/mimir:3.2.6@sha256:32d79dc873a804d4dbf2724afcbb7b141553b5ed9118f9295972c4bb2982d6fd
+    command: [-config.file=/etc/mimir.yaml]
+    volumes:
+      - ./tests/integration/config/mimir.yaml:/etc/mimir.yaml:ro
+    ports:
+      - 9009:9009/tcp
+
+  # OFREP server for the prometheus.mimir-protobuf-responses flag. flagd reloads
+  # devenv/flagd/flags.json when it changes, so the flag can be turned on and off
+  # while Grafana and the plugin run.
+  flagd:
+    image: ghcr.io/open-feature/flagd:v0.12.9@sha256:e6cca86b29629a06806aa7954b4a9b5f291c30839c6ae4f815dc4ddcee4a0746
+    command: [start, --uri, file:/etc/flagd/flags.json]
+    volumes:
+      - ./devenv/flagd:/etc/flagd:ro
+    ports:
+      - 8016:8016/tcp
+
+  grafana:
+    build:
+      args:
+        # Grafana passes its OFREP endpoint to plugins from 13.3.0.
+        grafana_version: ${GRAFANA_VERSION:-13.3.2}
+    depends_on:
+      mimir:
+        condition: service_started
+      flagd:
+        condition: service_started
+    environment:
+      # Grafana passes this OFREP endpoint and cache TTL to the plugin, which
+      # evaluates the flag against it.
+      GF_FEATURE_TOGGLES_OPENFEATURE_PROVIDER: ofrep
+      GF_FEATURE_TOGGLES_OPENFEATURE_URL: http://flagd:8016
+      GF_FEATURE_TOGGLES_OPENFEATURE_CACHE_TTL: 10s

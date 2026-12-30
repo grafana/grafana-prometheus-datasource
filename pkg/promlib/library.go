@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/client"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/instrumentation"
+	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/internal/featureflags"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/models"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/querydata"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/resource"
@@ -140,6 +142,9 @@ func newInstanceSettings(httpClientProvider *sdkhttpclient.Provider, log log.Log
 			jsonData.TimeInterval,
 			log,
 			featureToggles,
+			queryClientOptions(jsonData, func(ctx context.Context) bool {
+				return featureflags.Enabled(ctx, log, flagMimirProtobufResponses)
+			})...,
 		)
 		if err != nil {
 			return nil, err
@@ -157,6 +162,21 @@ func newInstanceSettings(httpClientProvider *sdkhttpclient.Provider, log log.Log
 			transport: transport,
 		}, nil
 	}
+}
+
+// flagMimirProtobufResponses is evaluated per plugin ID, so a rule can turn it on for a plugin but not for a stack.
+const flagMimirProtobufResponses = "prometheus.mimir-protobuf-responses"
+
+// queryClientOptions keeps JSON responses for a datasource that requests query stats, because Mimir's protobuf
+// response has no stats.
+func queryClientOptions(jsonData *models.PromOptions, mimirProtobufEnabled func(context.Context) bool) []client.Option {
+	if bool(jsonData.QueryStatsEnabled) {
+		return nil
+	}
+	if params, err := url.ParseQuery(string(jsonData.CustomQueryParameters)); err == nil && params.Has("stats") {
+		return nil
+	}
+	return []client.Option{client.WithMimirProtobuf(mimirProtobufEnabled)}
 }
 
 func (s *Service) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
