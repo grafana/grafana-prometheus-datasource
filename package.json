@@ -58,7 +58,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-webpack-plugin": "5.0.3",
     "fork-ts-checker-webpack-plugin": "9.2.3",
-    "glob": "14.0.6",
+    "glob": "15.0.14",
     "human-id": "4.2.2",
     "i18next-cli": "1.97.0",
     "identity-obj-proxy": "3.0.0",
