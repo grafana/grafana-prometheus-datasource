@@ -18,11 +18,9 @@ import { getOriginalMetricName } from './result_transformer';
 export class PrometheusMetricFindQuery {
   constructor(
     private datasource: PrometheusDatasource,
-    private query: string
-  ) {
-    this.datasource = datasource;
-    this.query = query;
-  }
+    private query: string,
+    private readonly dashboardUID?: string
+  ) {}
 
   async process(timeRange: TimeRange): Promise<MetricFindValue[]> {
     const labelNamesRegex = PrometheusLabelNamesRegex;
@@ -88,13 +86,21 @@ export class PrometheusMetricFindQuery {
     return names.map((n) => ({ text: n, expandable: true }));
   }
 
+  private metadataRequest(url: string, params: Record<string, string>) {
+    if (!this.dashboardUID) {
+      return this.datasource.metadataRequest(url, params);
+    }
+
+    return this.datasource.metadataRequest(url, params, { headers: { 'X-Dashboard-Uid': this.dashboardUID } });
+  }
+
   queryResultQuery(query: string, range: TimeRange) {
     const url = '/api/v1/query';
     const params = {
       query,
       time: getPrometheusTime(range.to, true).toString(),
     };
-    return this.datasource.metadataRequest(url, params).then((result) => {
+    return this.metadataRequest(url, params).then((result) => {
       switch (result.data.data.resultType) {
         case 'scalar': // [ <unix_time>, "<scalar_value>" ]
         case 'string': // [ <unix_time>, "<string_value>" ]
@@ -136,7 +142,7 @@ export class PrometheusMetricFindQuery {
       end: end.toString(),
     };
 
-    const result = await this.datasource.metadataRequest(`/api/v1/series`, params);
+    const result = await this.metadataRequest('/api/v1/series', params);
     return result.data.data.map((metric: Record<string, string>) => ({
       text: getOriginalMetricName(metric),
       expandable: true,
