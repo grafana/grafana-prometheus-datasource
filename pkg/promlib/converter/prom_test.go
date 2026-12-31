@@ -53,6 +53,55 @@ func TestReadPromFrames(t *testing.T) {
 	}
 }
 
+func TestReadPrometheusHideWarnings(t *testing.T) {
+	const withData = `{"status":"success","warnings":["a warning"],"infos":["an info"],"data":{"resultType":"vector","result":[{"metric":{"__name__":"up"},"value":[1710000000,"1"]}]}}`
+	const noData = `{"status":"success","warnings":["a warning"],"data":{"resultType":"vector","result":[]}}`
+
+	read := func(t *testing.T, payload string, opt Options) *backend.DataResponse {
+		t.Helper()
+		iter := jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, []byte(payload))
+		rsp := ReadPrometheusStyleResult(iter, opt)
+		require.NoError(t, rsp.Error)
+		return &rsp
+	}
+
+	t.Run("warnings and infos are attached by default", func(t *testing.T) {
+		rsp := read(t, withData, Options{})
+		require.Len(t, rsp.Frames, 1)
+		require.NotNil(t, rsp.Frames[0].Meta)
+		require.Equal(t, []data.Notice{
+			{Severity: data.NoticeSeverityWarning, Text: "a warning"},
+			{Severity: data.NoticeSeverityInfo, Text: "an info"},
+		}, rsp.Frames[0].Meta.Notices)
+	})
+
+	t.Run("warnings and infos are dropped when hidden", func(t *testing.T) {
+		rsp := read(t, withData, Options{HideWarnings: true})
+		require.Len(t, rsp.Frames, 1)
+		if rsp.Frames[0].Meta != nil {
+			require.Empty(t, rsp.Frames[0].Meta.Notices)
+		}
+		require.Equal(t, 2, len(rsp.Frames[0].Fields))
+	})
+
+	t.Run("a warning without data produces a warnings frame by default", func(t *testing.T) {
+		rsp := read(t, noData, Options{})
+		require.Len(t, rsp.Frames, 1)
+		require.Equal(t, "Warnings", rsp.Frames[0].Name)
+	})
+
+	t.Run("a warning without data produces no frame when hidden", func(t *testing.T) {
+		rsp := read(t, noData, Options{HideWarnings: true})
+		require.Empty(t, rsp.Frames)
+	})
+
+	t.Run("errors are still reported when warnings are hidden", func(t *testing.T) {
+		iter := jsoniter.ParseBytes(sdkjsoniter.ConfigDefault, []byte(`{"status":"error","errorType":"bad_data","error":"boom","warnings":["w"]}`))
+		rsp := ReadPrometheusStyleResult(iter, Options{HideWarnings: true})
+		require.EqualError(t, rsp.Error, "bad_data: boom")
+	})
+}
+
 func TestReadPrometheusQueryStats(t *testing.T) {
 	read := func(t *testing.T, payload string) *backend.DataResponse {
 		t.Helper()

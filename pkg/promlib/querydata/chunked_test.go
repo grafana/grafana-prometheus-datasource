@@ -25,6 +25,7 @@ import (
 
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/converter"
 	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/models"
+	"github.com/grafana/grafana-prometheus-datasource/pkg/promlib/querydata"
 )
 
 // chunkFormats are the formats that a receiver can request. The query service requests JSON.
@@ -186,9 +187,9 @@ func runBothQueries(t *testing.T, fx fixtures, queries []backend.DataQuery, form
 }
 
 // runBothQueriesWithConfig is runBothQueries with more Grafana config, for example GF_SERIES_LIMIT.
-func runBothQueriesWithConfig(t *testing.T, fx fixtures, queries []backend.DataQuery, format backend.DataFrameFormat, cfg map[string]string) (*backend.QueryDataResponse, *recordingChunkedWriter, error) {
+func runBothQueriesWithConfig(t *testing.T, fx fixtures, queries []backend.DataQuery, format backend.DataFrameFormat, cfg map[string]string, qdOpts ...querydata.Option) (*backend.QueryDataResponse, *recordingChunkedWriter, error) {
 	t.Helper()
-	tctx, err := setup()
+	tctx, err := setup(qdOpts...)
 	require.NoError(t, err)
 	tctx.httpProvider.roundTrip = func(req *http.Request) (*http.Response, error) {
 		f, ok := fx[req.URL.Path]
@@ -612,6 +613,30 @@ func TestExecuteChunkedPutsTheNoticesOnTheLastSeries(t *testing.T) {
 					// The rest of the metadata is the same.
 					expected[i].Meta.Notices = nil
 					actual[i].Meta.Notices = nil
+				}
+				requireSameFrames(t, expected, actual)
+			})
+		}
+	}
+}
+
+// TestExecuteChunkedHidesWarnings covers WithHideWarnings. ExecuteChunked drops the warnings and infos like Execute
+// does, so no series carries a notice.
+func TestExecuteChunkedHidesWarnings(t *testing.T) {
+	instant := []backend.DataQuery{promQuery(t, "A", models.PrometheusQueryProperties{Expr: "up", Instant: true})}
+	for _, cf := range chunkFormats {
+		for _, name := range []string{"prom-warnings", "prom-infos"} {
+			t.Run(cf.name+"/"+name, func(t *testing.T) {
+				body := readFixture(t, "../converter/testdata/"+name+".json")
+				unary, w, err := runBothQueriesWithConfig(t, sameResponse(body), instant, cf.format, nil, querydata.WithHideWarnings(true))
+				require.NoError(t, err)
+				expected := asReceived(t, cf.format, "A", unary.Responses["A"].Frames)
+				actual := w.accumulate(t)["A"].Frames
+				require.NotEmpty(t, actual)
+				for i := range actual {
+					if actual[i].Meta != nil {
+						require.Empty(t, actual[i].Meta.Notices)
+					}
 				}
 				requireSameFrames(t, expected, actual)
 			})

@@ -35,4 +35,19 @@ test.describe('Config editor', () => {
       await expect(getDataSourceConnectionUrlInput(page)).toBeVisible();
     }
   );
+
+  test('should toggle the Hide warnings switch', async ({ createDataSourceConfigPage, page }) => {
+    await createDataSourceConfigPage({ type: PLUGIN_TYPE });
+
+    const hideWarnings = page.getByRole('switch', { name: 'Hide warnings' });
+
+    await expect(hideWarnings).toBeAttached();
+    await expect(hideWarnings).not.toBeChecked();
+
+    await hideWarnings.check({ force: true });
+    await expect(hideWarnings).toBeChecked();
+
+    await hideWarnings.uncheck({ force: true });
+    await expect(hideWarnings).not.toBeChecked();
+  });
 });

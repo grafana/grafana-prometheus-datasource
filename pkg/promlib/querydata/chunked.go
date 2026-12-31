@@ -170,9 +170,10 @@ func (s *QueryData) parseResponseChunked(ctx context.Context, q *models.Query, r
 	// res.Body is read directly, as in parseResponse.
 	iter := jsoniter.Parse(jsoniter.ConfigDefault, res.Body, 1024)
 	r := converter.ReadPrometheusStyleResult(iter, converter.Options{
-		MaxSeries:  s.seriesLimit(ctx),
-		LongVector: q.LongVector && queryType == models.InstantQueryType,
-		OnFrame:    writeSeries,
+		MaxSeries:    s.seriesLimit(ctx),
+		LongVector:   q.LongVector && queryType == models.InstantQueryType,
+		OnFrame:      writeSeries,
+		HideWarnings: s.hideWarnings,
 	})
 	if writeErr != nil {
 		return backend.DataResponse{}, writeErr

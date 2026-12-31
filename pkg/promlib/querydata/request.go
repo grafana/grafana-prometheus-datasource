@@ -47,6 +47,16 @@ type QueryData struct {
 	TimeInterval       string
 	exemplarSampler    func() exemplar.Sampler
 	featureToggles     backend.FeatureToggles
+	hideWarnings       bool
+}
+
+// Option customizes a QueryData created by New.
+type Option func(*QueryData)
+
+// WithHideWarnings drops the warnings and infos Prometheus returns with a query
+// result, so they are not sent to the frontend.
+func WithHideWarnings(hide bool) Option {
+	return func(s *QueryData) { s.hideWarnings = hide }
 }
 
 func New(
@@ -57,13 +67,14 @@ func New(
 	timeInterval string,
 	plog log.Logger,
 	featureToggles backend.FeatureToggles,
+	opts ...Option,
 ) (*QueryData, error) {
 	promClient := client.NewClient(httpClient, httpMethod, settings.URL, queryTimeout)
 
 	// standard deviation sampler is the default for backwards compatibility
 	exemplarSampler := exemplar.NewStandardDeviationSampler
 
-	return &QueryData{
+	qd := &QueryData{
 		intervalCalculator: intervalv2.NewCalculator(),
 		tracer:             tracing.DefaultTracer(),
 		log:                plog,
@@ -73,7 +84,11 @@ func New(
 		URL:                settings.URL,
 		exemplarSampler:    exemplarSampler,
 		featureToggles:     featureToggles,
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(qd)
+	}
+	return qd, nil
 }
 
 func (s *QueryData) Execute(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {

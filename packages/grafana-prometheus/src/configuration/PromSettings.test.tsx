@@ -196,6 +196,48 @@ describe('PromSettings', () => {
       );
     });
 
+    it('should show hide warnings switched off by default', () => {
+      render(<PromSettings onOptionsChange={() => {}} options={createDefaultConfigOptions()} />);
+
+      expect(screen.getByRole('switch', { name: 'Hide warnings' })).not.toBeChecked();
+    });
+
+    it('should initialize hide warnings from saved options', () => {
+      const options = createDefaultConfigOptions();
+      options.jsonData.hideWarnings = true;
+
+      render(<PromSettings onOptionsChange={() => {}} options={options} />);
+
+      expect(screen.getByRole('switch', { name: 'Hide warnings' })).toBeChecked();
+    });
+
+    it.each([
+      { initial: false, expected: true },
+      { initial: true, expected: false },
+    ])('should persist hide warnings as $expected', ({ initial, expected }) => {
+      const options = createDefaultConfigOptions();
+      options.jsonData.hideWarnings = initial;
+      const onOptionsChange = jest.fn();
+
+      render(<PromSettings onOptionsChange={onOptionsChange} options={options} />);
+      fireEvent.click(screen.getByRole('switch', { name: 'Hide warnings' }));
+
+      expect(onOptionsChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          jsonData: expect.objectContaining({ hideWarnings: expected }),
+        })
+      );
+    });
+
+    it('should disable hide warnings for a read-only data source', () => {
+      const options = createDefaultConfigOptions();
+      options.readOnly = true;
+
+      render(<PromSettings onOptionsChange={() => {}} options={options} />);
+
+      expect(screen.getByRole('switch', { name: 'Hide warnings' })).toBeDisabled();
+    });
+
     it('should disable query statistics for a read-only data source', () => {
       const options = createDefaultConfigOptions();
       options.readOnly = true;

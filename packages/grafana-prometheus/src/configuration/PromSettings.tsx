@@ -823,6 +823,29 @@ export const PromSettings = (props: Props) => {
                 onChange={onUpdateDatasourceJsonDataOptionChecked(props, 'seriesEndpoint')}
               />
             </InlineField>
+            <InlineField
+              labelWidth={PROM_CONFIG_LABEL_WIDTH}
+              label={t('grafana-prometheus.configuration.prom-settings.label-hide-warnings', 'Hide warnings')}
+              tooltip={
+                <Trans i18nKey="grafana-prometheus.configuration.prom-settings.tooltip-hide-warnings">
+                  Hide the warnings and infos that Prometheus returns with query results. They are removed in the
+                  backend, so they never reach the panel and the response gets smaller. Errors are still shown.
+                </Trans>
+              }
+              interactive={true}
+              disabled={optionsWithDefaults.readOnly}
+              className={styles.switchField}
+            >
+              <Switch
+                value={optionsWithDefaults.jsonData.hideWarnings ?? false}
+                onChange={onUpdateDatasourceJsonDataOptionChecked(props, 'hideWarnings')}
+                disabled={optionsWithDefaults.readOnly}
+                aria-label={t(
+                  'grafana-prometheus.configuration.prom-settings.aria-label-hide-warnings',
+                  'Hide warnings'
+                )}
+              />
+            </InlineField>
           </Stack>
         </Box>
       </ConfigSubSection>
