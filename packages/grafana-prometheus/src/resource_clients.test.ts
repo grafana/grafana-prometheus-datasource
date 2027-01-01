@@ -1,7 +1,9 @@
-import { dateTime, type TimeRange } from '@grafana/data';
+import { dateTime, type QueryVariableModel, type TimeRange } from '@grafana/data';
+import { config } from '@grafana/runtime';
 
 import { DEFAULT_SERIES_LIMIT } from './constants';
 import { type PrometheusDatasource } from './datasource';
+import { interpolateQueryExpr } from './escaping';
 import { BaseResourceClient, LabelsApiClient, processSeries, SeriesApiClient } from './resource_clients';
 import { PrometheusCacheLevel } from './types';
 
@@ -537,6 +539,64 @@ describe('SeriesApiClient', () => {
         expect.any(Object)
       );
       expect(response).toEqual(['space']);
+    });
+
+    describe.each([false, true])('with prometheusSpecialCharsInLabelValues=%s', (enabled) => {
+      const originalToggle = config.featureToggles.prometheusSpecialCharsInLabelValues;
+      const series = [
+        { __name__: 'build_info', version: '1.2.3', pod: 'pod-a' },
+        { __name__: 'build_info', version: '1.2.4', pod: 'pod-b' },
+        { __name__: 'build_info', version: '1x2x3', pod: 'pod-c' },
+      ];
+
+      beforeEach(() => {
+        config.featureToggles.prometheusSpecialCharsInLabelValues = enabled;
+        client = new SeriesApiClient(mockRequest, {
+          cacheLevel: PrometheusCacheLevel.Low,
+          getAdjustedInterval: mockGetAdjustedInterval,
+          getTimeRangeParams: mockGetTimeRangeParams,
+          interpolateString: mockInterpolateString,
+          hasLabelsMatchAPISupport: () => false,
+        } as unknown as PrometheusDatasource);
+      });
+
+      afterEach(() => {
+        config.featureToggles.prometheusSpecialCharsInLabelValues = originalToggle;
+      });
+
+      it.each([
+        { selected: '1.2.3', matcher: '1\\\\.2\\\\.3', expected: ['pod-a'] },
+        { selected: ['1.2.3', '1.2.4'], matcher: '(1\\\\.2\\\\.3|1\\\\.2\\\\.4)', expected: ['pod-a', 'pod-b'] },
+      ])('should match the multi-value variable selection $selected', async ({ selected, matcher, expected }) => {
+        mockRequest.mockResolvedValueOnce(series);
+        const version = interpolateQueryExpr(selected, { multi: true } as QueryVariableModel);
+
+        const result = await client.queryLabelValues(mockTimeRange, 'pod', `build_info{version=~"${version}"}`);
+
+        // The request has to keep the PromQL escaping, `1\.2` is not a valid PromQL string.
+        expect(mockRequest).toHaveBeenCalledWith(
+          '/api/v1/series',
+          expect.objectContaining({ 'match[]': `{__name__="build_info",version=~"${matcher}",pod!=""}` }),
+          expect.any(Object)
+        );
+        expect(result).toEqual(expected);
+      });
+
+      it('should match exact values that contain escaped characters', async () => {
+        mockRequest.mockResolvedValueOnce([
+          { __name__: 'disk', path: 'C:\\data', host: 'host-a' },
+          { __name__: 'disk', path: 'D:\\data', host: 'host-b' },
+        ]);
+
+        const result = await client.queryLabelValues(mockTimeRange, 'host', 'disk{path="C:\\\\data"}');
+
+        expect(mockRequest).toHaveBeenCalledWith(
+          '/api/v1/series',
+          expect.objectContaining({ 'match[]': '{__name__="disk",path="C:\\\\data",host!=""}' }),
+          expect.any(Object)
+        );
+        expect(result).toEqual(['host-a']);
+      });
     });
   });
 
